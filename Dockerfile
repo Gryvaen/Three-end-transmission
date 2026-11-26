@@ -8,7 +8,10 @@ ENV GOTOOLCHAIN=local \
 
 WORKDIR /src
 
-RUN apk add --no-cache ca-certificates git
+# 国内服务器访问 dl-cdn.alpinelinux.org 很慢，换成阿里云镜像
+ARG APK_MIRROR=mirrors.aliyun.com
+RUN sed -i "s/dl-cdn.alpinelinux.org/${APK_MIRROR}/g" /etc/apk/repositories \
+    && apk add --no-cache ca-certificates git
 
 COPY go.mod go.sum ./
 RUN go mod download
@@ -19,7 +22,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/lanroom
 
 FROM alpine:3.20
 
-RUN apk add --no-cache ca-certificates tzdata wget iproute2 su-exec \
+ARG APK_MIRROR=mirrors.aliyun.com
+RUN sed -i "s/dl-cdn.alpinelinux.org/${APK_MIRROR}/g" /etc/apk/repositories \
+    && apk add --no-cache ca-certificates tzdata wget iproute2 su-exec \
     && adduser -D -h /app -u 1000 lanroom
 
 WORKDIR /app
