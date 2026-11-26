@@ -9,7 +9,10 @@
 
 services:
   lanroom:
-    build: .
+    build:
+      context: .
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
     image: lanroom:latest
     container_name: lanroom
     restart: unless-stopped
