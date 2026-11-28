@@ -28,13 +28,16 @@ type Config struct {
 	StaticFS       http.FileSystem
 	UploadDir      string
 	MaxUploadBytes int64
-	// Retention 消息历史与上传文件的保留时长，0 表示用 config.Retention()。
+	// Retention is how long message history and uploads are kept; 0 means
+	// config.Retention().
 	Retention time.Duration
-	// PIN 房间口令，为空表示不启用。
+	// PIN is the room PIN; empty disables it.
 	PIN string
-	// PublicURL 公网访问地址（如 https://drop.example.com），为空表示局域网模式。
+	// PublicURL is the public address (such as https://drop.example.com);
+	// empty means LAN mode.
 	PublicURL string
-	// TrustedProxies 可信反向代理，只有来自这些地址的请求才读取 X-Forwarded-* 头。
+	// TrustedProxies lists trusted reverse proxies. X-Forwarded-* headers are
+	// read only from requests coming from these addresses.
 	TrustedProxies []*net.IPNet
 }
 
@@ -100,8 +103,10 @@ func New(cfg Config) *Server {
 	return s
 }
 
-// sameOrigin 拒绝其他网站发起的 WebSocket（防止借用口令 cookie）；无 Origin 的非浏览器客户端放行。
-// 公网模式下也接受 PublicURL 的 host，反代没有透传 Host 头时仍能连接。
+// sameOrigin rejects WebSockets opened by other sites, which could otherwise
+// ride on the PIN cookie. Non-browser clients without an Origin are allowed.
+// In public mode the PublicURL host is also accepted, so connections still work
+// when the reverse proxy does not pass the Host header through.
 func (s *Server) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -164,8 +169,9 @@ func (s *Server) Handler() http.Handler {
 	if s.cfg.StaticFS != nil {
 		fileServer := http.FileServer(s.cfg.StaticFS)
 		mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// 避免手机浏览器长期缓存旧的 app.js/index.html：embed.FS 没有真实 mtime，
-			// 默认没有任何缓存校验头，部署新版本后手机可能一直跑旧脚本。
+			// Keep mobile browsers from caching old app.js/index.html for long.
+			// embed.FS has no real mtime, so by default there are no validators
+			// and phones may keep running old scripts after a new release.
 			w.Header().Set("Cache-Control", "no-cache")
 			fileServer.ServeHTTP(w, r)
 		}))
@@ -193,7 +199,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	var ips, urls []string
 	var join string
 	if s.cfg.PublicURL != "" {
-		// 公网模式：只展示公网地址，不暴露服务器内网 IP
+		// Public mode: show only the public address, never the server's LAN IPs
 		urls = []string{s.cfg.PublicURL}
 		join = s.cfg.PublicURL
 	} else {
@@ -203,7 +209,8 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	authorized := s.auth.authorized(r)
 
-	// 已认证设备展示的二维码带上口令（URL fragment 不会发给服务器），扫码即可免输入
+	// For authenticated devices the QR code carries the PIN in the URL fragment
+	// (never sent to the server), so scanning it signs in without typing
 	if join != "" && s.auth.enabled() && authorized {
 		join += "/#pin=" + url.QueryEscape(s.auth.pin)
 	}
@@ -293,9 +300,9 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	record := raw.(fileRecord)
 
 	w.Header().Set("Content-Type", record.Mime)
-	// Content-Type 来自上传方，禁止浏览器嗅探成 HTML 执行
+	// Content-Type comes from the uploader; forbid sniffing it into HTML
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// filename* 支持中文等非 ASCII 文件名
+	// filename* supports non-ASCII file names such as Chinese
 	asciiName := strings.Map(func(r rune) rune {
 		if r >= 0x20 && r <= 0x7e && r != '"' && r != '\\' {
 			return r

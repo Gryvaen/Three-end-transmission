@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Repository layout split by component: the Go server (module, `internal/`, embedded `web/`) now lives in `server/`, the Flutter client moved from `mobile/` to `app/`, the container entrypoint moved to `deploy/docker/`, and device test records moved to `docs/testing/`. Run Go commands from `server/`; Docker and Compose commands are unchanged.
+- Code comments are now written in English.
 - Chinese README is now the default entry point, with an English overview and a complete usage guide. Deployment, Android, configuration and troubleshooting guides now cover discovery, persistence limits and build issues.
 
 - `/api/upload` streams to disk instead of buffering the whole form.

@@ -17,19 +17,22 @@ const (
 	pongWait       = 60 * time.Second
 	pingPeriod     = (pongWait * 9) / 10
 	MaxMessageSize = 512 * 1024
-	// MaxRecipients 单条定向消息最多的接收设备数。
+	// MaxRecipients is the maximum number of recipients of a direct message.
 	MaxRecipients = 16
-	// sendBuffer 每个客户端待发送队列的容量；消息体很小，调大成本可忽略，
-	// 能吸收短时间内多条 presence/聊天广播叠加的峰值。
+	// sendBuffer is the capacity of each client's outgoing queue. Messages are
+	// small, so a larger buffer costs little and absorbs bursts of presence and
+	// chat broadcasts.
 	sendBuffer = 256
-	// deviceKeyBytes 浏览器设备密钥的字节数（十六进制编码后 64 个字符）。
+	// deviceKeyBytes is the size of a browser device key (64 hex characters).
 	deviceKeyBytes = 32
 )
 
-// slowClientRetryWindow / slowClientRetryDelay 发送队列瞬时打满时的补发策略：
-// 移动网络时延/吞吐通常比同局域网电脑差，缓冲区一满就立刻断线会导致手机端
-// 频繁掉线重连；只有这个窗口内始终无法送达，才判定为真正掉线并断开。
-// 定义成 var（而非 const）便于测试用更短的窗口做确定性验证。
+// slowClientRetryWindow and slowClientRetryDelay control retries when a client's
+// send queue is momentarily full. Phones usually have higher latency and lower
+// throughput than computers on the same LAN, and dropping them as soon as the
+// buffer fills makes them disconnect and reconnect constantly. A client is only
+// treated as gone if delivery keeps failing for the whole window.
+// These are vars rather than consts so tests can use a shorter window.
 var (
 	slowClientRetryWindow = 3 * time.Second
 	slowClientRetryDelay  = 150 * time.Millisecond
@@ -66,8 +69,9 @@ type FileMeta struct {
 	Mime string `json:"mime"`
 }
 
-// ChatMessage 为空 To 表示群发；非空时只投递给 To 中的设备与发送者。
-// Recipients 由服务端根据 To 填充，便于前端在对方离线时仍能显示名称。
+// ChatMessage is a chat message. An empty To means broadcast; otherwise it is
+// delivered only to the devices in To and to the sender. The server fills in
+// Recipients from To, so clients can show names even when a recipient is offline.
 type ChatMessage struct {
 	Type       string         `json:"type"`
 	From       *Device        `json:"from,omitempty"`
@@ -77,7 +81,7 @@ type ChatMessage struct {
 	Timestamp  int64          `json:"timestamp,omitempty"`
 }
 
-// visibleTo 该消息是否应出现在指定设备的聊天记录里。
+// visibleTo reports whether the message belongs in deviceID's chat history.
 func (m ChatMessage) visibleTo(deviceID string) bool {
 	if len(m.To) == 0 || (m.From != nil && m.From.ID == deviceID) {
 		return true
@@ -102,8 +106,8 @@ type Hub struct {
 	clients    map[*Client]bool
 	history    []ChatMessage
 	historyTTL time.Duration
-	// known 记录出现过的设备（按 ID），用于给定向消息填充接收者名称。
-	// 局域网设备数量很少，不做淘汰。
+	// known records every device seen, by ID, to fill in recipient names on
+	// direct messages. LANs have few devices, so entries are never evicted.
 	known map[string]Device
 }
 
@@ -116,9 +120,11 @@ func New(historyTTL time.Duration) *Hub {
 	}
 }
 
-// Register 加入新连接。同一浏览器的多个标签页共用设备 ID，允许同时在线、都能收到消息；
-// 不能踢掉同 ID 的旧连接，否则两个标签页会互相踢、无限重连。
-// 刷新留下的旧连接由浏览器正常关闭，异常断开的由 ping/pong 超时清理。
+// Register adds a new connection. Tabs in the same browser share a device ID and
+// may be online at the same time, all receiving messages. Older connections with
+// the same ID must not be kicked, or two tabs would keep kicking each other and
+// reconnecting forever. The browser closes connections left over by a reload;
+// abnormal disconnects are cleaned up by the ping/pong timeout.
 func (h *Hub) Register(client *Client) {
 	h.mu.Lock()
 	h.clients[client] = true
@@ -182,19 +188,21 @@ func (h *Hub) Unregister(client *Client) {
 	}
 	h.mu.Unlock()
 	if !ok {
-		return // 已被 Register 替换或已注销
+		return // already replaced by Register or unregistered
 	}
 
 	h.broadcastPresence()
 	slog.Info("client left", "name", client.device.Name, "id", client.device.ID)
 }
 
-// ClientCount 在线设备数（同一设备的多个标签页只算一次）。
+// ClientCount returns the number of online devices. Several tabs on one device
+// count once.
 func (h *Hub) ClientCount() int {
 	return len(h.devices())
 }
 
-// devices 在线设备列表，按设备 ID 去重（一台设备开多个标签页只算一次）。
+// devices returns the online devices, deduplicated by device ID so several
+// tabs on one device count once.
 func (h *Hub) devices() []Device {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -222,7 +230,8 @@ func (h *Hub) broadcastPresence() {
 	h.broadcast(body)
 }
 
-// SendMessage 群发（to 为空）或定向投递给 to 中的设备与发送者本人。
+// SendMessage broadcasts payload when to is empty, or delivers it only to the
+// devices in to and to the sender.
 func (h *Hub) SendMessage(from Device, to []string, payload MessagePayload) {
 	msg := ChatMessage{
 		Type:      "message",
@@ -255,8 +264,9 @@ func (h *Hub) broadcast(message []byte) {
 	h.deliver(message, nil)
 }
 
-// deliver 发给 filter 返回 true 的客户端（filter 为 nil 表示全部）；
-// 发送队列瞬时打满的客户端会先补发一段时间，仍无法送达才断开。
+// deliver sends message to every client for which filter returns true (all
+// clients if filter is nil). Clients whose send queue is momentarily full are
+// retried for a while and disconnected only if delivery still fails.
 func (h *Hub) deliver(message []byte, filter func(*Client) bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -273,16 +283,18 @@ func (h *Hub) deliver(message []byte, filter func(*Client) bool) {
 	}
 }
 
-// deliverSlow 处理发送队列瞬时打满的客户端：在 slowClientRetryWindow 内
-// 反复尝试投递，期间每次都在持有 RLock 时检查+发送，避免与 Unregister/Register
-// 关闭 send 通道产生竞态；超时仍未送达才判定为真正掉线并断开。
+// deliverSlow handles a client whose send queue is momentarily full. It retries
+// delivery within slowClientRetryWindow, checking and sending under RLock each
+// time so it cannot race with Unregister or Register closing the send channel.
+// If the window expires without delivery, the client is treated as gone and
+// disconnected.
 func (h *Hub) deliverSlow(c *Client, message []byte) {
 	deadline := time.Now().Add(slowClientRetryWindow)
 	for time.Now().Before(deadline) {
 		h.mu.RLock()
 		if !h.clients[c] {
 			h.mu.RUnlock()
-			return // 已经因为别的原因下线
+			return // already went offline for another reason
 		}
 		select {
 		case c.send <- message:
@@ -303,9 +315,11 @@ func (h *Hub) deliverSlow(c *Client, message []byte) {
 	}
 }
 
-// DeviceID 由浏览器保存的设备密钥（64 位十六进制）推导设备 ID；密钥不合法时返回随机 ID。
-// 设备 ID 会通过 presence 广播给所有人，密钥只有本设备知道：
-// 如果直接信任客户端上报的 ID，任何人都能冒充别人收取私信。
+// DeviceID derives a device ID from the device key stored by the browser
+// (64 hex characters), or returns a random ID if the key is invalid.
+// Device IDs are broadcast to everyone in presence updates, while the key is
+// known only to its device. Trusting a client-reported ID directly would let
+// anyone impersonate another device and read its direct messages.
 func DeviceID(key string) string {
 	raw, err := hex.DecodeString(key)
 	if err != nil || len(raw) != deviceKeyBytes {
@@ -316,7 +330,8 @@ func DeviceID(key string) string {
 	return id.String()
 }
 
-// NewClient 创建客户端；key 为浏览器持久化的设备密钥，设备 ID 由它推导。
+// NewClient creates a client. key is the device key persisted by the browser;
+// the device ID is derived from it.
 func NewClient(h *Hub, conn *websocket.Conn, key, name string, platform Platform, ip string) *Client {
 	id := DeviceID(key)
 	if name == "" {
@@ -338,7 +353,8 @@ func NewClient(h *Hub, conn *websocket.Conn, key, name string, platform Platform
 	}
 }
 
-// enqueueJSON 投递给单个客户端；持读锁确认仍在线，避免向已关闭的 send 通道写入。
+// enqueueJSON sends v to this client only. It holds the read lock to confirm
+// the client is still online, so it never writes to a closed send channel.
 func (c *Client) enqueueJSON(v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -386,7 +402,7 @@ func (c *Client) ReadPump() {
 
 		to, ok := sanitizeRecipients(incoming.To, c.device.ID)
 		if !ok {
-			continue // 指定了接收者但全部无效：丢弃，避免误变成群发
+			continue // recipients given but none valid: drop rather than broadcast
 		}
 		c.hub.SendMessage(c.device, to, incoming.Payload)
 	}
@@ -427,8 +443,9 @@ func (c *Client) WritePump() {
 	}
 }
 
-// sanitizeRecipients 规范化接收者 ID（去重、去掉自己、校验 UUID、限制数量）。
-// 第二个返回值为 false 表示请求了定向发送但没有有效接收者。
+// sanitizeRecipients normalizes recipient IDs: it removes duplicates and self,
+// validates UUIDs and limits the count. The second result is false when a
+// direct message was requested but no recipient is valid.
 func sanitizeRecipients(raw []string, self string) ([]string, bool) {
 	if len(raw) == 0 {
 		return nil, true

@@ -8,8 +8,10 @@ import (
 	"three-end-transmission/internal/netutil"
 )
 
-// AdvertiseIPv4Addresses 返回应对外展示的局域网 IP（Docker 内会过滤 172.x 容器网段）。
-// 优先级：LANROOM_ADVERTISE_IP > 本机网卡 > HTTP Host 头中的 IP，取第一个非空来源，不合并。
+// AdvertiseIPv4Addresses returns the LAN IPs to advertise (inside Docker,
+// 172.x container networks are filtered out). Sources in priority order:
+// LANROOM_ADVERTISE_IP, local interfaces, then the IP in the HTTP Host header.
+// The first non-empty source wins; sources are never merged.
 func AdvertiseIPv4Addresses(r *http.Request) []string {
 	var host string
 	if r != nil {
@@ -18,7 +20,8 @@ func AdvertiseIPv4Addresses(r *http.Request) []string {
 	return pickAdvertiseIPs(netutil.EnvAdvertiseIPs(), netutil.CollectLANIPv4(), ipsFromHTTPHost(host))
 }
 
-// pickAdvertiseIPs 按优先级返回第一个过滤后非空的来源；合并多个来源会让过期配置与实时网卡同时出现。
+// pickAdvertiseIPs returns the first source that is non-empty after filtering.
+// Merging sources would show stale configuration next to live interfaces.
 func pickAdvertiseIPs(sources ...[]string) []string {
 	for _, src := range sources {
 		if ips := netutil.FilterLANIPv4(src); len(ips) > 0 {
@@ -44,8 +47,9 @@ func ipsFromHTTPHost(host string) []string {
 	return nil
 }
 
-// proxyTrust 可信反向代理列表（LANROOM_TRUSTED_PROXIES）。
-// 转发头任何人都能伪造，只有 TCP 对端在列表内时才读取。
+// proxyTrust is the list of trusted reverse proxies (LANROOM_TRUSTED_PROXIES).
+// Anyone can forge forwarding headers, so they are read only when the TCP peer
+// is on the list.
 type proxyTrust []*net.IPNet
 
 func (p proxyTrust) contains(ip net.IP) bool {
@@ -65,19 +69,21 @@ func peerIP(r *http.Request) string {
 	return strings.Trim(host, "[]")
 }
 
-// fromProxy 请求是否直接来自可信代理。
+// fromProxy reports whether r comes directly from a trusted proxy.
 func (p proxyTrust) fromProxy(r *http.Request) bool {
 	ip := net.ParseIP(peerIP(r))
 	return ip != nil && p.contains(ip)
 }
 
-// ClientIP 返回用于展示的客户端 IP。
+// ClientIP returns the client IP to display.
 func (p proxyTrust) ClientIP(r *http.Request) string {
 	return normalizeClientIP(p.rawClientIP(r))
 }
 
-// rawClientIP 返回真实客户端地址：不经可信代理时就是 TCP 对端；
-// 经可信代理时取 X-Forwarded-For 从右往左第一个非可信地址（左边的部分客户端可以随意伪造）。
+// rawClientIP returns the real client address. Without a trusted proxy it is
+// the TCP peer; through a trusted proxy it is the first untrusted address in
+// X-Forwarded-For, scanning from the right (the client can forge anything to
+// the left of it).
 func (p proxyTrust) rawClientIP(r *http.Request) string {
 	peer := peerIP(r)
 	if !p.fromProxy(r) {
@@ -102,7 +108,8 @@ func (p proxyTrust) rawClientIP(r *http.Request) string {
 	return peer
 }
 
-// isHTTPS 请求在浏览器侧是否为 HTTPS（直连 TLS，或可信代理声明 X-Forwarded-Proto: https）。
+// isHTTPS reports whether the browser sees r as HTTPS: either direct TLS, or a
+// trusted proxy sending X-Forwarded-Proto: https.
 func (p proxyTrust) isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
@@ -110,7 +117,8 @@ func (p proxyTrust) isHTTPS(r *http.Request) bool {
 	return p.fromProxy(r) && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
-// normalizeClientIP 优先展示局域网 IPv4，避免设备列表出现公网 IPv6。
+// normalizeClientIP prefers a LAN IPv4 address, so the device list does not
+// show public IPv6 addresses.
 func normalizeClientIP(raw string) string {
 	raw = strings.TrimSpace(strings.Trim(raw, "[]"))
 	if raw == "" {

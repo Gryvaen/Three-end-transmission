@@ -16,14 +16,15 @@ const (
 	authFailWindow = time.Minute
 )
 
-// authState 房间口令（LANROOM_PIN）。pin 为空时不启用，所有请求放行。
-// 会话只保存在内存里，Hub 重启后需要重新输入口令。
+// authState implements the room PIN (LANROOM_PIN). An empty pin disables it and
+// lets every request through. Sessions live only in memory, so devices must
+// enter the PIN again after the hub restarts.
 type authState struct {
 	pin     string
 	proxies proxyTrust
 
 	mu       sync.Mutex
-	sessions map[string]time.Time // token -> 过期时间
+	sessions map[string]time.Time // token -> expiry
 	fails    map[string]failWindow
 }
 
@@ -59,7 +60,7 @@ func (a *authState) authorized(r *http.Request) bool {
 	return ok && time.Now().Before(exp)
 }
 
-// requireAuth 启用口令时拒绝未认证的请求。
+// requireAuth rejects unauthenticated requests when a PIN is set.
 func (a *authState) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !a.authorized(r) {
@@ -70,7 +71,8 @@ func (a *authState) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// handleAuth POST /api/auth {pin}：口令正确则下发会话 cookie。
+// handleAuth handles POST /api/auth {pin} and issues a session cookie when the
+// PIN is correct.
 func (a *authState) handleAuth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -81,8 +83,9 @@ func (a *authState) handleAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 限速按真实客户端地址：反代后面所有请求的 TCP 对端都是代理，
-	// 只信任可信代理给出的转发头，客户端自己伪造的无效
+	// Rate-limit by the real client address. Behind a reverse proxy every TCP peer
+	// is the proxy, so only forwarding headers from trusted proxies count;
+	// headers forged by the client are ignored.
 	peer := a.proxies.rawClientIP(r)
 	if a.tooManyFails(peer) {
 		http.Error(w, "too many attempts, retry later", http.StatusTooManyRequests)
@@ -149,7 +152,8 @@ func (a *authState) recordFail(peer string) {
 	a.fails[peer] = f
 }
 
-// prune 清理过期会话与失败记录，由定时清理任务调用。
+// prune drops expired sessions and failure records. It is called by the
+// periodic cleanup task.
 func (a *authState) prune() {
 	now := time.Now()
 	a.mu.Lock()

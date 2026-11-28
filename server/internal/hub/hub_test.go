@@ -11,8 +11,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// dialTestConn 建立一个真实可用的 WebSocket 连接，仅用作 deliverSlow 放弃投递时
-// 调用 conn.Close() 的占位对象；测试不关心它的读写内容。
+// dialTestConn opens a real WebSocket connection. It only serves as the conn
+// that deliverSlow closes when it gives up; the tests ignore its traffic.
 func dialTestConn(t *testing.T) *websocket.Conn {
 	t.Helper()
 	var upgrader websocket.Upgrader
@@ -30,8 +30,9 @@ func dialTestConn(t *testing.T) *websocket.Conn {
 	return conn
 }
 
-// newTestClient 绕过 Register()（不需要真实的 handshake/welcome 流程），
-// 直接把一个 send 缓冲区大小可控的 Client 挂到 Hub 上，方便精确制造"缓冲区打满"场景。
+// newTestClient bypasses Register (no real handshake or welcome) and attaches
+// a Client with a send buffer of the given size directly to the Hub, so tests
+// can fill the buffer precisely.
 func newTestClient(t *testing.T, h *Hub, buf int) *Client {
 	t.Helper()
 	c := &Client{
@@ -52,16 +53,18 @@ func withRetryTiming(window, delay time.Duration) func() {
 	return func() { slowClientRetryWindow, slowClientRetryDelay = origWindow, origDelay }
 }
 
-// 发送队列瞬时打满不应立即断线：这正是手机端（时延/吞吐通常比同局域网电脑差）
-// 之前"频繁掉线重连"的根因——缓冲区一满就被 deliver() 立刻踢掉。
+// A momentarily full send queue must not disconnect the client at once. That
+// was the root cause of phones (higher latency, lower throughput than computers
+// on the same LAN) repeatedly dropping and reconnecting: deliver kicked them as
+// soon as the buffer filled.
 func TestDeliverSlowClientRecoversWithinRetryWindow(t *testing.T) {
 	defer withRetryTiming(500*time.Millisecond, 10*time.Millisecond)()
 
 	h := New(time.Minute)
 	c := newTestClient(t, h, 1)
-	c.send <- []byte("first") // 占满容量为 1 的缓冲区
+	c.send <- []byte("first") // fill the buffer of capacity 1
 
-	h.broadcast([]byte("second")) // 缓冲区已满，应走 deliverSlow 补发路径而非立刻断线
+	h.broadcast([]byte("second")) // buffer full: should retry via deliverSlow, not disconnect
 
 	time.Sleep(50 * time.Millisecond)
 	h.mu.RLock()
@@ -71,7 +74,7 @@ func TestDeliverSlowClientRecoversWithinRetryWindow(t *testing.T) {
 		t.Fatal("client should not be disconnected immediately when its send buffer is briefly full")
 	}
 
-	<-c.send // 消费占位消息，腾出空间供 deliverSlow 补发
+	<-c.send // drain the filler so deliverSlow can deliver
 
 	select {
 	case msg := <-c.send:
@@ -90,14 +93,15 @@ func TestDeliverSlowClientRecoversWithinRetryWindow(t *testing.T) {
 	}
 }
 
-// 如果客户端在整个补发窗口内始终无法消费（真正掉线/卡死），仍然要断开，
-// 否则慢客户端会无限占用服务端资源。
+// A client that cannot drain its queue for the whole retry window (really gone
+// or stuck) must still be disconnected, or slow clients would hold server
+// resources forever.
 func TestDeliverSlowClientDisconnectsAfterRetryWindow(t *testing.T) {
 	defer withRetryTiming(200*time.Millisecond, 10*time.Millisecond)()
 
 	h := New(time.Minute)
 	c := newTestClient(t, h, 1)
-	c.send <- []byte("first") // 占满缓冲区且全程不消费
+	c.send <- []byte("first") // fill the buffer and never drain it
 
 	h.broadcast([]byte("second"))
 
@@ -107,7 +111,7 @@ func TestDeliverSlowClientDisconnectsAfterRetryWindow(t *testing.T) {
 		_, stillThere := h.clients[c]
 		h.mu.RUnlock()
 		if !stillThere {
-			return // 通过：补发窗口耗尽后客户端被断开
+			return // pass: client disconnected after the retry window
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -123,7 +127,7 @@ func TestDeviceIDFromKey(t *testing.T) {
 	if DeviceID(key) != id || DeviceID(strings.ToUpper(key)) != id {
 		t.Fatal("same key must map to the same device ID")
 	}
-	// 用公开的设备 ID 当密钥得不到同一个 ID
+	// Using the public device ID as a key must not yield the same ID
 	if DeviceID(strings.ReplaceAll(id, "-", "")) == id {
 		t.Fatal("device ID must not be usable as its own key")
 	}

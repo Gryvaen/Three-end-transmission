@@ -34,7 +34,7 @@ func main() {
 		listen = *addr
 	}
 	if _, p, err := net.SplitHostPort(listen); err == nil {
-		// 局域网模式展示的加入地址需要真实端口
+		// The join URL shown in LAN mode needs the actual port
 		if n, err := strconv.Atoi(p); err == nil {
 			*port = n
 		}
@@ -52,7 +52,8 @@ func main() {
 	}
 	pin := config.PIN()
 	if publicURL != "" {
-		// 公网上没有口令 = 任何人都能进房间、上传文件占满磁盘
+		// Without a PIN on the public internet, anyone could join the room and
+		// fill the disk with uploads
 		if pin == "" {
 			slog.Error("LANROOM_PIN is required when LANROOM_PUBLIC_URL is set")
 			os.Exit(1)
@@ -123,7 +124,7 @@ func main() {
 	httpServer := &http.Server{
 		Addr:    listen,
 		Handler: srv.Handler(),
-		// 只限制请求头；大文件上传时长不设上限
+		// Limit only the headers; large uploads may take as long as they need
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -146,8 +147,9 @@ func main() {
 	_ = httpServer.Close()
 }
 
-// watchStdin 在 stdin 关闭后请求退出。桌面 App 以管道拉起服务端，
-// App 崩溃或被结束时管道随之关闭，服务端不会残留并占用端口。
+// watchStdin requests shutdown once stdin closes. The desktop app starts the
+// server with a pipe, which closes when the app crashes or is killed, so the
+// server does not linger and hold the port.
 func watchStdin(r io.Reader, stop chan<- os.Signal) {
 	_, _ = io.Copy(io.Discard, r)
 	select {

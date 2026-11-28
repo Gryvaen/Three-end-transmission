@@ -16,12 +16,13 @@ import (
 	"unicode/utf8"
 )
 
-// UploadChunkSize 断点续传每个分片的最大字节数。
+// UploadChunkSize is the maximum size of one resumable upload chunk.
 const UploadChunkSize = 8 << 20
 
 const partSuffix = ".part"
 
-// uploadSession 一次未完成的断点续传；已写入字节数即 .part 文件大小。
+// uploadSession is an unfinished resumable upload. The number of bytes written
+// is the size of its .part file.
 type uploadSession struct {
 	mu        sync.Mutex
 	name      string
@@ -46,7 +47,8 @@ type uploadStateResponse struct {
 	File      *fileResponse `json:"file,omitempty"`
 }
 
-// registerFile 登记已写完的文件，供 /api/files/{id} 下载。
+// registerFile records a completed file so it can be downloaded from
+// /api/files/{id}.
 func (s *Server) registerFile(id, name, mime, path string, size int64) fileResponse {
 	s.files.Store(id, fileRecord{
 		Name:      name,
@@ -67,7 +69,8 @@ func (s *Server) fileResponseFor(id string) (*fileResponse, bool) {
 	return &fileResponse{FileID: id, Name: rec.Name, Size: rec.Size, Mime: rec.Mime}, true
 }
 
-// handleUpload 单次 multipart 上传（兼容 curl）；流式写盘，不把文件读进内存。
+// handleUpload handles a single multipart upload (curl-compatible). It streams
+// the file to disk instead of reading it into memory.
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -75,7 +78,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxUpload := s.cfg.MaxUploadBytes
-	// multipart 头部开销留 1 MiB 余量
+	// Leave 1 MiB of headroom for multipart headers
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+1<<20)
 
 	mr, err := r.MultipartReader()
@@ -112,7 +115,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// 多读 1 字节用于判断是否超限
+		// Read one extra byte to detect an oversized file
 		written, err := io.Copy(dest, io.LimitReader(part, maxUpload+1))
 		_ = dest.Close()
 		if err != nil || written > maxUpload {
@@ -131,7 +134,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleUploadCreate POST /api/uploads：创建断点续传会话。
+// handleUploadCreate handles POST /api/uploads and creates a resumable upload
+// session.
 func (s *Server) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -200,7 +204,8 @@ func (s *Server) handleUploadSession(w http.ResponseWriter, r *http.Request) {
 
 	raw, ok := s.uploads.Load(id)
 	if !ok {
-		// 已完成的上传：客户端可能没收到完成响应，返回文件信息让它继续
+		// Already complete: the client may have missed the final response, so
+		// return the file info and let it carry on
 		if file, done := s.fileResponseFor(id); done && r.Method != http.MethodDelete {
 			writeJSON(w, http.StatusOK, uploadStateResponse{UploadID: id, Offset: file.Size, Size: file.Size, ChunkSize: UploadChunkSize, File: file})
 			return
@@ -233,7 +238,8 @@ func (s *Server) handleUploadSession(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// putChunk 在 offset 处追加一个分片；offset 必须等于已写入的字节数。
+// putChunk appends a chunk at offset, which must equal the number of bytes
+// already written.
 func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, id string, sess *uploadSession) {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -255,7 +261,8 @@ func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, id string, ses
 		http.Error(w, "cannot save file", http.StatusInternalServerError)
 		return
 	}
-	// 多读 1 字节判断分片是否越界；中途断开时已写入的前缀保留，客户端据 offset 续传
+	// Read one extra byte to detect an oversized chunk. If the connection drops
+	// midway, the bytes already written are kept and the client resumes from offset
 	written, copyErr := io.Copy(f, io.LimitReader(r.Body, limit+1))
 	closeErr := f.Close()
 	sess.updatedAt = time.Now()
@@ -284,7 +291,8 @@ func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, id string, ses
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// finishUpload 把 .part 转为正式文件并登记；调用方需持有 sess.mu（或会话尚未公开）。
+// finishUpload turns the .part file into a regular file and registers it. The
+// caller must hold sess.mu, or the session must not be published yet.
 func (s *Server) finishUpload(id string, sess *uploadSession) (*fileResponse, error) {
 	final := filepath.Join(s.cfg.UploadDir, id)
 	if err := os.Rename(sess.path, final); err != nil {
@@ -309,8 +317,10 @@ func (s *Server) purgeStaleUploads(cutoff time.Time) {
 	})
 }
 
-// removeOrphanUploads 删除上次运行遗留的上传文件（内存索引已丢失，无法再访问）。
-// 只匹配本程序的命名（32 位 hex，可带 .part），不碰目录里的其他文件。
+// removeOrphanUploads deletes uploads left over from a previous run; their
+// in-memory index is gone, so they can no longer be reached. It only matches
+// names this program creates (32 hex characters, optionally with .part) and
+// leaves other files in dir alone.
 func removeOrphanUploads(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

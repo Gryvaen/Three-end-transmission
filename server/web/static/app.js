@@ -1,20 +1,22 @@
 /**
- * LanRoom 前端：WebSocket 群聊 / 私信、断点续传上传、连接信息（二维码）、房间口令。
- * 协议约定见 README —— presence 广播在线列表，message 投递聊天内容（to 为空即群发）。
+ * LanRoom frontend: WebSocket group chat and direct messages, resumable uploads,
+ * connection info (QR code) and the room PIN.
+ * Protocol: see the README. presence broadcasts the online list; message carries
+ * chat content (an empty `to` means broadcast).
  */
 
 const STORAGE_KEY = "lanroom-device-name";
 const DEVICE_KEY_KEY = "lanroom-device-key";
-/** 旧版直接上报的设备 ID，升级后清理 */
+/** Device ID reported directly by older versions; removed after upgrading */
 const LEGACY_DEVICE_ID_KEY = "lanroom-device-id";
 const UPLOAD_KEY_PREFIX = "lanroom-upload:";
 const UPLOAD_MAX_RETRIES = 10;
 const FILE_ID_RE = /^[a-f0-9]{32}$/;
 
-/** 手机布局断点，与 style.css 中的 @media (max-width: 760px) 保持一致 */
+/** Phone layout breakpoint; keep in sync with @media (max-width: 760px) in style.css */
 const mobileLayout = window.matchMedia("(max-width: 760px)");
 
-/** 各平台显示名、设备图标（index.html 里的 #i-phone / #i-laptop / #i-desktop）与默认昵称 */
+/** Per-platform display name, device icon (#i-phone / #i-laptop / #i-desktop in index.html) and default nickname */
 const platformUI = {
   android: { label: "Android", icon: "phone", defaultName: "Android 设备", namePlaceholder: "例如：小明的手机" },
   ios: { label: "iOS", icon: "phone", defaultName: "iPhone / iPad", namePlaceholder: "例如：小红的 iPhone" },
@@ -32,13 +34,13 @@ function iconSVG(name) {
   return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
-/** 设备头像：单色设备图标（手机 / 笔记本 / 台式机），可带在线绿点 */
+/** Device avatar: monochrome device icon (phone / laptop / desktop), optionally with an online dot */
 function avatarHTML(platform, { size = "", presence = false } = {}) {
   const key = platformOf(platform);
   return `<span class="avatar${size ? ` avatar-${size}` : ""}" title="${platformUI[key].label}">${iconSVG(platformUI[key].icon)}${presence ? '<span class="presence"></span>' : ""}</span>`;
 }
 
-/** 文件图标：单色线框折角文档，中间写扩展名（样式见 .ficon） */
+/** File icon: monochrome outlined document with a folded corner and the extension in the middle (see .ficon) */
 function fileIconSVG(name) {
   const m = /\.([a-z0-9]{1,8})$/i.exec(String(name || ""));
   const label = (m ? m[1] : "file").slice(0, 4).toUpperCase();
@@ -50,7 +52,7 @@ function fileIconSVG(name) {
   </svg>`;
 }
 
-// DOM 引用集中管理，避免重复 querySelector
+// DOM references in one place, to avoid repeated querySelector calls
 const els = {
   joinScreen: document.getElementById("join-screen"),
   chatScreen: document.getElementById("chat-screen"),
@@ -118,26 +120,26 @@ let ws = null;
 let selfDevice = null;
 let chatName = null;
 let reconnectTimer = null;
-/** 连续重连失败次数，用于指数退避（避免服务端短暂抖动时客户端高频重连放大掉线感） */
+/** Consecutive failed reconnects, for exponential backoff (so brief server hiccups do not trigger rapid reconnects that make drops feel worse) */
 let reconnectAttempts = 0;
-/** 当前会话消息列表，用于一键复制 */
+/** Messages in the current session, for copy-all */
 let chatLog = [];
-/** 进行中的上传，离开聊天室时取消 */
+/** Uploads in progress; cancelled when leaving the chat */
 const activeUploads = new Set();
-/** 私信目标 { id, name }；null 表示群发 */
+/** Direct message target { id, name }; null means broadcast */
 let sendTarget = null;
-/** 最近一次 presence 的在线设备 */
+/** Online devices from the latest presence */
 let onlineUsers = [];
-/** 上次渲染的设备列表签名：内容没变就不重绘，避免 presence 广播打断手机上的点击 */
+/** Signature of the last rendered device list: skip redraws when nothing changed, so presence broadcasts do not interrupt taps on phones */
 let devicesSignature = "";
-/** /api/info 的最近结果（记录保留时长、口令等），进入聊天室时加载 */
+/** Latest /api/info result (retention, PIN, etc.), loaded when entering the chat */
 let roomInfo = null;
-/** 本次会话的传输记录（右栏"传输"列表），新的在前 */
+/** Transfers in this session (the "传输" list in the right column), newest first */
 let transfers = [];
 let transferSeq = 0;
 const TRANSFER_LIMIT = 8;
 
-// --- 本地存储（隐私模式下可能不可用） ---
+// --- Local storage (may be unavailable in private browsing) ---
 
 function storageGet(key) {
   try {
@@ -151,7 +153,7 @@ function storageSet(key, value) {
   try {
     localStorage.setItem(key, value);
   } catch {
-    /* 忽略 */
+    /* ignore */
   }
 }
 
@@ -159,18 +161,20 @@ function storageRemove(key) {
   try {
     localStorage.removeItem(key);
   } catch {
-    /* 忽略 */
+    /* ignore */
   }
 }
 
 /**
- * 浏览器持久化的设备密钥：重连 / 刷新后保持不变。只发给服务端，由服务端推导出公开的设备 ID；
- * 别人只能看到 ID，拿不到密钥，也就无法冒充本设备收取私信。
+ * Device key persisted by the browser; it survives reconnects and reloads. It is
+ * sent only to the server, which derives the public device ID from it.
+ * Others see only the ID and never the key, so they cannot impersonate this
+ * device to read its direct messages.
  */
 function getDeviceKey() {
   let key = storageGet(DEVICE_KEY_KEY);
   if (key && /^[0-9a-f]{64}$/.test(key)) return key;
-  // getRandomValues 在局域网 http（非安全上下文）下也可用
+  // getRandomValues works over plain LAN http too (not a secure context)
   const b = crypto.getRandomValues(new Uint8Array(32));
   key = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   storageSet(DEVICE_KEY_KEY, key);
@@ -179,12 +183,12 @@ function getDeviceKey() {
 }
 
 const deviceKey = getDeviceKey();
-/** 本设备 ID，由服务端 welcome 下发 */
+/** This device's ID, sent by the server in welcome */
 let deviceId = null;
 
-// --- 工具函数 ---
+// --- Utilities ---
 
-/** 从 User-Agent 推断平台，连接 WebSocket 时传给服务端 */
+/** Infer the platform from the User-Agent; sent to the server when opening the WebSocket */
 function detectPlatform() {
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes("android")) return "android";
@@ -195,7 +199,7 @@ function detectPlatform() {
   return "unknown";
 }
 
-/** 手机布局：输入栏固定在底部，动态计算它的高度与软键盘偏移（窄窗口的桌面浏览器同样适用） */
+/** Phone layout: the input bar is pinned to the bottom; compute its height and the soft keyboard offset (also applies to narrow desktop windows) */
 let mobileViewportInited = false;
 
 function initMobileViewportFix() {
@@ -232,7 +236,7 @@ function initMobileViewportFix() {
   }
 }
 
-/** 滚动时才显示滚动条（设备列表、输入框） */
+/** Show scrollbars only while scrolling (device list, input box) */
 function initAutoHideScrollbars() {
   const hideDelay = 900;
   const selectors = "#device-list, #message-input";
@@ -261,7 +265,7 @@ function addJoinHint(id, text) {
   card.insertBefore(hint, card.querySelector(".room-chip"));
 }
 
-/** 按平台设置文案与默认值（html[data-platform]，Linux 下载方式也依赖它）；配色统一，跟随系统深浅色 */
+/** Set per-platform text and defaults (html[data-platform], which Linux downloads also rely on); one color scheme that follows the system light/dark setting */
 function initPlatformUI() {
   const platform = detectPlatform();
   const ui = platformUI[platform] || platformUI.unknown;
@@ -290,7 +294,7 @@ function initPlatformUI() {
   }
 }
 
-/** 提示用的加入地址：通过局域网 IP 或公网域名打开时就是当前地址，本机回环地址时给出示例 */
+/** Join URL for hints: the current address when opened via a LAN IP or public domain; an example when on loopback */
 function joinHintAddress() {
   const h = location.hostname;
   if (h === "localhost" || h === "::1" || h === "[::1]" || h.startsWith("127.")) {
@@ -304,7 +308,7 @@ function isMobilePlatform() {
   return p === "android" || p === "ios";
 }
 
-/** 设备列表是否以底部面板形式出现（手机布局）；宽屏时它常驻左栏 */
+/** Whether the device list appears as a bottom sheet (phone layout); on wide screens it stays in the left column */
 function isMobileLayout() {
   return mobileLayout.matches;
 }
@@ -352,7 +356,7 @@ function isOpen() {
   return ws && ws.readyState === WebSocket.OPEN;
 }
 
-/** 更新连接状态；断线时禁用发送，避免消息"看似发出"实则丢失 */
+/** Update the connection status; disable sending while disconnected so messages never look sent but get lost */
 function setConnected(online) {
   els.connStatus.textContent = online ? "已连接" : isInChat() ? "重连中…" : "未连接";
   els.connStatus.classList.toggle("online", online);
@@ -368,7 +372,7 @@ function formatRetention(sec) {
   return `${sec} 秒`;
 }
 
-/** 头部副标题：群聊显示在线设备数与记录保留时长，私聊显示对方系统与 IP */
+/** Header subtitle: online device count and retention in group chat; the peer's OS and IP in a direct chat */
 function renderChatMeta() {
   if (sendTarget) {
     const peer = onlineUsers.find((u) => u.id === sendTarget.id);
@@ -383,7 +387,7 @@ function renderChatMeta() {
   els.chatMeta.textContent = `· ${parts.join(" · ")}`;
 }
 
-/** 渲染左侧在线设备列表（由 presence 消息驱动）；点击其他设备切换私信目标 */
+/** Render the online device list on the left (driven by presence); clicking another device makes it the direct message target */
 function renderDevices(users) {
   onlineUsers = users;
   const peers = users.filter((u) => u.id !== deviceId).length;
@@ -420,7 +424,7 @@ function renderDevices(users) {
     const platformKey = platformOf(user.platform);
     const isSelf = user.id === deviceId;
 
-    // 本机只展示；其他设备是按钮，点一下即私聊
+    // This device is display-only; other devices are buttons that start a direct chat
     const li = document.createElement("li");
     const item = document.createElement(isSelf ? "div" : "button");
     item.className = "device-item";
@@ -447,7 +451,7 @@ function renderDevices(users) {
   renderTargetBar();
 }
 
-/** 设置 / 取消私信目标 */
+/** Set or clear the direct message target */
 function setSendTarget(target) {
   sendTarget = target;
   els.deviceList.querySelectorAll(".device-item.selectable").forEach((item) => {
@@ -456,7 +460,7 @@ function setSendTarget(target) {
   renderTargetBar();
 }
 
-/** 按发送目标更新标题、输入区目标栏与私聊配色 */
+/** Update the title, input target bar and direct-chat colors for the current target */
 function renderTargetBar() {
   const target = sendTarget;
   const online = !target || onlineUsers.some((u) => u.id === target.id);
@@ -478,12 +482,12 @@ function renderTargetBar() {
   renderChatMeta();
 }
 
-/** 当前发送目标的 to 字段（群发返回 undefined） */
+/** The `to` field for the current target (undefined for broadcast) */
 function currentRecipients() {
   return sendTarget ? [sendTarget.id] : undefined;
 }
 
-/** 防止聊天内容 XSS（用户昵称、文字消息） */
+/** Escape chat content against XSS (nicknames, text messages) */
 function escapeHTML(str) {
   return String(str)
     .replaceAll("&", "&amp;")
@@ -500,7 +504,7 @@ function escapeAttr(str) {
     .replaceAll("'", "&#39;");
 }
 
-/** 将单条消息转为可复制的纯文本（文字 / 图片链接 / 文件名） */
+/** Turn one message into copyable plain text (text / image link / file name) */
 function messageCopyText(msg) {
   const payload = msg.payload || {};
   if (payload.kind === "text") {
@@ -516,7 +520,7 @@ function messageCopyText(msg) {
   return "";
 }
 
-/** 单条图片：优先复制图片本身，失败则复制链接 */
+/** Single image: copy the image itself, falling back to its link */
 async function copyImageToClipboard(fileId) {
   const url = safeFileURL(fileId);
   if (!url) return false;
@@ -531,7 +535,7 @@ async function copyImageToClipboard(fileId) {
       return true;
     }
   } catch {
-    /* 降级为链接 */
+    /* fall back to the link */
   }
   return copyToClipboard(link);
 }
@@ -566,7 +570,7 @@ async function copyToClipboard(text) {
 
 function flashCopyBtn(btn, ok, okLabel = "已复制", failLabel = "失败") {
   if (!btn) return;
-  // 带图标的按钮只换文字部分
+  // Buttons with icons only swap the text part
   const label = btn.querySelector(".btn-label") || btn;
   const prev = label.textContent;
   label.textContent = ok ? okLabel : failLabel;
@@ -594,7 +598,7 @@ async function copyOneMessage(idx) {
   const payload = msg.payload || {};
   let ok = false;
   if (payload.kind === "image" && !canCopyImages()) {
-    // http://局域网 IP 不是安全上下文，无法写入图片剪贴板：改为保存
+    // http://<LAN IP> is not a secure context and cannot write images to the clipboard: save instead
     const btn = els.messages.querySelector(`.msg-copy-btn[data-msg-idx="${idx}"]`);
     await downloadFile(payload.fileId, payload.meta?.name || "image", btn);
     return;
@@ -616,7 +620,7 @@ function canCopyImages() {
   return window.isSecureContext && !!navigator.clipboard?.write && typeof ClipboardItem !== "undefined";
 }
 
-/** 私信标签文字：自己发出显示接收者，收到显示"私聊给你" */
+/** Direct message label: recipients on messages I sent, "私聊给你" (to you) on messages I received */
 function privateLabel(msg, isSelf) {
   if (!msg.to?.length) return "";
   if (!isSelf) return "私聊给你";
@@ -627,7 +631,7 @@ function privateLabel(msg, isSelf) {
   return `私聊 → ${names.join("、") || "未知设备"}`;
 }
 
-/** 文件卡片内容：类型图标 + 文件名 + 大小（下载卡片与上传卡片共用） */
+/** File card content: type icon + name + size (shared by download and upload cards) */
 function fileRowHTML(name, sizeText, trailing = "") {
   return `${fileIconSVG(name)}
     <span class="file-info">
@@ -637,7 +641,7 @@ function fileRowHTML(name, sizeText, trailing = "") {
 }
 
 /**
- * 将服务端投递的消息渲染到聊天区。
+ * Render a message delivered by the server into the chat area.
  * payload.kind: text | image | file
  */
 function appendMessage(msg, isSelf) {
@@ -654,7 +658,7 @@ function appendMessage(msg, isSelf) {
 
   let body = "";
   const payload = msg.payload || {};
-  // 别人发的消息：点发送者名字或"私信我"即可私聊回复
+  // Messages from others: click the sender's name or the "私聊给你" tag to reply privately
   const replyable = !isSelf && msg.from?.id && msg.from.id !== deviceId;
   const replyAttrs = replyable
     ? ` data-reply-id="${escapeAttr(msg.from.id)}" data-reply-name="${escapeAttr(fromName)}" title="私聊回复 ${escapeAttr(fromName)}"`
@@ -690,7 +694,7 @@ function appendMessage(msg, isSelf) {
     body = `<div class="msg-bubble">[不支持的消息类型]</div>`;
   }
 
-  // 自己的消息只显示时间；别人的消息带发送者名字与设备头像
+  // My messages show only the time; others' messages show the sender's name and avatar
   const metaParts = isSelf ? [time] : [senderHTML, time];
   wrapper.innerHTML = `
     ${isSelf ? "" : avatarHTML(msg.from?.platform, { size: "sm" })}
@@ -704,7 +708,7 @@ function appendMessage(msg, isSelf) {
     </div>
   `;
 
-  // 上传中的占位条目始终留在底部，新消息插在它们之前
+  // Uploading placeholders always stay at the bottom; new messages go before them
   els.messages.insertBefore(wrapper, els.messages.querySelector(".upload-pending"));
   scrollToBottom();
 }
@@ -713,12 +717,12 @@ function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
 }
 
-/** Linux 桌面 fetch+Blob；移动端/其他平台用原生链接，立刻有系统响应 */
+/** fetch + Blob on Linux desktops; native links elsewhere, which get an immediate system response */
 function needsBlobDownload() {
   return document.documentElement.dataset.platform === "linux";
 }
 
-/** 通过 fetch + Blob 下载（Linux/dwm 下比 <a download> 可靠） */
+/** Download via fetch + Blob (more reliable than <a download> on Linux/dwm) */
 async function downloadFile(fileId, fileName, triggerEl) {
   const url = safeFileURL(fileId);
   if (!url) return;
@@ -755,7 +759,7 @@ async function downloadFile(fileId, fileName, triggerEl) {
 
 // --- WebSocket ---
 
-/** 建立 WebSocket；断线后在聊天页内自动重连 */
+/** Open the WebSocket; reconnect automatically while on the chat page */
 function connect(name) {
   if (ws) {
     ws.onclose = null;
@@ -781,13 +785,13 @@ function connect(name) {
     ws = null;
     setConnected(false);
     if (!isInChat() || !chatName) return;
-    // 指数退避 + 抖动：避免服务端短暂抖动时客户端高频重连、反复被踢，放大掉线感
+    // Exponential backoff with jitter, so brief server hiccups do not cause rapid reconnects and repeated kicks that make drops feel worse
     const backoff = Math.min(1000 * 2 ** reconnectAttempts, 15000);
     const delay = backoff + Math.random() * 500;
     reconnectAttempts++;
     reconnectTimer = setTimeout(async () => {
       if (!isInChat() || !chatName) return;
-      // 握手被 401 拒绝时浏览器只给出 1006：查一下是否需要口令（Hub 重启后会话失效）
+      // When the handshake is rejected with 401 the browser only reports 1006: check whether a PIN is needed (sessions are lost when the hub restarts)
       const info = await loadConnectionInfo().catch(() => null);
       if (info?.pinRequired && !info.authorized) {
         leaveChat();
@@ -824,7 +828,7 @@ function connect(name) {
     }
 
     if (data.type === "history") {
-      // 保留正在上传的进度卡片（重连时上传仍在继续）
+      // Keep the progress cards of uploads in progress (uploads continue across reconnects)
       els.messages.querySelectorAll(".msg:not(.upload-pending)").forEach((el) => el.remove());
       chatLog = [];
       (data.messages || []).forEach((msg) => {
@@ -851,8 +855,11 @@ function connect(name) {
   };
 }
 
-/** 手机切后台/锁屏时连接可能已经静默断开；回到前台时立即检查并重连，
- *  不用等最长 60s 的 pong 超时才被动发现（表现为"明明显示已连接但发不出去"）。 */
+/**
+ * When a phone goes to the background or locks, the connection may drop silently.
+ * Check and reconnect as soon as the page is visible again, instead of waiting up
+ * to 60s for the pong timeout (which shows up as "connected, but nothing sends").
+ */
 function reconnectIfStale() {
   if (!isInChat() || !chatName) return;
   if (isOpen()) return;
@@ -869,7 +876,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pageshow", reconnectIfStale);
 
-/** 发送聊天消息；to 为空表示群发。未连接时返回 false */
+/** Send a chat message; an empty `to` means broadcast. Returns false when not connected */
 function sendWS(payload, to) {
   if (!isOpen()) return false;
   const msg = { type: "message", payload };
@@ -881,7 +888,7 @@ function sendWS(payload, to) {
 async function sendText() {
   const text = els.messageInput.value.trim();
   if (!text) return;
-  // 只有真正发出去才清空输入框，断线时保留草稿
+  // Clear the input only once the message is actually sent; keep the draft while disconnected
   if (sendWS({ kind: "text", content: text }, currentRecipients())) {
     els.messageInput.value = "";
   }
@@ -891,7 +898,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 等待 WebSocket 重连（上传耗时较长，结束时可能恰好在重连） */
+/** Wait for the WebSocket to reconnect (uploads take a while and may finish mid-reconnect) */
 async function waitForOpen(timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (!isOpen() && Date.now() < deadline && isInChat()) {
@@ -909,8 +916,8 @@ class UploadError extends Error {
 }
 
 /**
- * XMLHttpRequest 封装：fetch 不支持上传进度。
- * 返回 { status, data }；网络错误抛出可重试的 UploadError。
+ * XMLHttpRequest wrapper, because fetch does not report upload progress.
+ * Resolves to { status, data }; network errors throw a retryable UploadError.
  */
 function xhrRequest(method, url, { body, json, onUploadProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
@@ -948,7 +955,7 @@ function xhrRequest(method, url, { body, json, onUploadProgress, signal } = {}) 
 function httpError(res, fallback) {
   const detail = typeof res.data === "string" ? res.data.trim().slice(0, 200) : "";
   if (res.status === 401) return new UploadError("需要房间口令，请刷新页面重新进入", { status: 401 });
-  // 5xx / 400（分片中途断开）可重试；413、404 等不可重试
+  // 5xx and 400 (chunk interrupted midway) are retryable; 413, 404 and others are not
   const retryable = res.status >= 500 || res.status === 400 || res.status === 0;
   return new UploadError(`${fallback} (HTTP ${res.status})${detail ? `：${detail}` : ""}`, {
     retryable,
@@ -956,13 +963,13 @@ function httpError(res, fallback) {
   });
 }
 
-/** 创建或恢复上传会话，返回 { uploadId, offset, chunkSize, file? } */
+/** Create or resume an upload session; resolves to { uploadId, offset, chunkSize, file? } */
 async function openUploadSession(file, storeKey, signal) {
   const savedId = storageGet(storeKey);
   if (savedId && FILE_ID_RE.test(savedId)) {
     const res = await xhrRequest("GET", `/api/uploads/${savedId}`, { signal });
     if (res.status === 200 && res.data?.uploadId) return res.data;
-    storageRemove(storeKey); // 已过期或被清理，重新开始
+    storageRemove(storeKey); // expired or cleaned up: start over
   }
 
   const res = await xhrRequest("POST", "/api/uploads", {
@@ -975,9 +982,10 @@ async function openUploadSession(file, storeKey, signal) {
 }
 
 /**
- * 断点续传：按分片 PUT，网络中断后指数退避并向服务端查询 offset 继续。
- * 刷新页面后重新选择同一文件，会从上次的进度继续。
- * onProgress(uploadedBytes)；返回 { fileId, name, size, mime }。
+ * Resumable upload: PUT chunk by chunk; after a network failure, back off
+ * exponentially and ask the server for the offset to resume from.
+ * After a reload, choosing the same file again resumes from the previous progress.
+ * onProgress(uploadedBytes); resolves to { fileId, name, size, mime }.
  */
 async function uploadResumable(file, onProgress, signal) {
   const storeKey = `${UPLOAD_KEY_PREFIX}${file.name}|${file.size}|${file.lastModified}`;
@@ -997,7 +1005,7 @@ async function uploadResumable(file, onProgress, signal) {
           signal,
         });
         if (res.status === 200 || res.status === 409) {
-          // 409：服务端进度与本地不一致，以服务端为准
+          // 409: server progress differs from ours; the server wins
           session = res.data;
           offset = session.offset;
           if (res.status === 200) failures = 0;
@@ -1011,7 +1019,7 @@ async function uploadResumable(file, onProgress, signal) {
         onProgress(offset, `网络中断，${Math.min(2 ** (failures - 1), 30)}s 后重试（${failures}/${UPLOAD_MAX_RETRIES}）`);
         await sleep(Math.min(1000 * 2 ** (failures - 1), 30000));
         if (signal.aborted) throw new DOMException("已取消", "AbortError");
-        // 断线期间可能已写入部分数据：向服务端确认实际进度
+        // Some data may have been written while disconnected: ask the server for the actual progress
         const state = await xhrRequest("GET", `/api/uploads/${uploadId}`, { signal }).catch((e) => {
           if (e.name === "AbortError") throw e;
           return null;
@@ -1029,7 +1037,7 @@ async function uploadResumable(file, onProgress, signal) {
       storageRemove(storeKey);
       xhrRequest("DELETE", `/api/uploads/${uploadId}`).catch(() => {});
     } else if (!err.retryable && err.status && err.status !== 401) {
-      // 会话失效、超过上限等：丢弃续传记录；多次重试失败或需口令时保留，之后可续传
+      // Session gone, over the limit, etc.: drop the resume record. Keep it after repeated failures or when a PIN is needed, so the upload can resume later
       storageRemove(storeKey);
     }
     throw err;
@@ -1040,7 +1048,7 @@ async function uploadResumable(file, onProgress, signal) {
   return session.file;
 }
 
-/** 聊天区中的"上传中"占位条目 */
+/** "Uploading" placeholder in the chat area */
 function createUploadCard(file, targetName) {
   const el = document.createElement("div");
   el.className = `msg self upload-pending${targetName ? " private" : ""}`;
@@ -1112,14 +1120,14 @@ function formatDuration(sec) {
   return `${Math.floor(sec / 3600)} 小时 ${Math.floor((sec % 3600) / 60)} 分`;
 }
 
-// --- 传输列表（宽屏右栏） ---
+// --- Transfer list (right column on wide screens) ---
 
 const TRANSFER_ICONS = { up: "up", retry: "pause", done: "check", failed: "alert", canceled: "x" };
 
 function addTransfer(entry) {
   const t = { id: ++transferSeq, ...entry };
   transfers.unshift(t);
-  // 超出上限时丢弃最旧的已结束记录；进行中的保留
+  // Over the limit: drop the oldest finished records; keep those in progress
   while (transfers.length > TRANSFER_LIMIT) {
     const idx = transfers.findLastIndex((x) => x.state !== "up" && x.state !== "retry");
     if (idx < 0) break;
@@ -1152,17 +1160,18 @@ function renderTransfers() {
 }
 
 /**
- * 文件/图片发送流程：分片上传到 Hub（可断点续传），再通过 WebSocket 投递 fileId。
- * 其他设备收到消息后，从 /api/files/{id} 下载。
+ * File/image sending: upload to the hub in chunks (resumable), then send the
+ * fileId over the WebSocket.
+ * Other devices download it from /api/files/{id} when they receive the message.
  */
 async function uploadAndSend(file) {
-  if (!isInChat()) return; // 已离开聊天室：批量上传的剩余文件直接跳过
+  if (!isInChat()) return; // left the chat: skip the remaining files of a batch upload
   if (!isOpen()) {
     alert("未连接聊天室，无法发送文件。请确认顶部显示「已连接」后再试。");
     return;
   }
 
-  // 目标在上传开始时确定，上传过程中切换目标不影响本文件
+  // The target is fixed when the upload starts; switching targets meanwhile does not affect this file
   const to = currentRecipients();
   const targetName = sendTarget?.name;
   const card = createUploadCard(file, targetName);
@@ -1209,7 +1218,7 @@ async function uploadAndSend(file) {
   });
 }
 
-// --- 连接信息 / 二维码 ---
+// --- Connection info / QR code ---
 
 async function loadConnectionInfo() {
   const resp = await fetch("/api/info", { cache: "no-store" });
@@ -1222,7 +1231,7 @@ function isLANIPv4Host(host) {
   return /^192\.168\.\d{1,3}\.\d{1,3}$/.test(h) || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 }
 
-/** 加入地址：优先当前页已是局域网 IP，否则用服务端 joinUrl；保留服务端附带的口令 fragment */
+/** Join URL: the current page if it already uses a LAN IP, otherwise the server's joinUrl; keeps the PIN fragment the server adds */
 function pickJoinURL(info) {
   if (isLANIPv4Host(location.hostname)) {
     const hash = info.joinUrl?.includes("#") ? info.joinUrl.slice(info.joinUrl.indexOf("#")) : "";
@@ -1231,7 +1240,7 @@ function pickJoinURL(info) {
   return info.joinUrl || location.href;
 }
 
-/** 展示加入地址与二维码 */
+/** Show the join URL and QR code */
 async function showInfoDialog() {
   const info = await loadConnectionInfo();
   if (!info) {
@@ -1259,7 +1268,7 @@ async function showInfoDialog() {
   els.infoDialog.showModal();
 }
 
-/** 宽屏右栏：常驻的加入二维码与地址。显示的地址去掉口令 fragment，二维码里保留 */
+/** Right column on wide screens: the always-visible join QR code and URL. The displayed URL drops the PIN fragment; the QR code keeps it */
 function renderSidePanel(info) {
   const joinUrl = pickJoinURL(info);
   const plainUrl = joinUrl.split("#")[0].replace(/\/$/, "");
@@ -1269,7 +1278,7 @@ function renderSidePanel(info) {
   els.sidePin.classList.toggle("hidden", !info.pinRequired);
 }
 
-/** 进入聊天室后加载房间信息：记录保留时长、右栏二维码、左栏地址 */
+/** Load room info after entering the chat: retention, right-column QR code, left-column address */
 async function loadRoomInfo() {
   const info = await loadConnectionInfo().catch(() => null);
   if (!info || !isInChat()) return;
@@ -1278,7 +1287,7 @@ async function loadRoomInfo() {
   renderChatMeta();
 }
 
-/** 左栏底部的本机信息 */
+/** This device's info at the bottom of the left column */
 function renderSelf() {
   const platform = selfDevice?.platform || detectPlatform();
   els.selfAvatar.outerHTML = avatarHTML(platform).replace('class="avatar', 'id="self-avatar" class="avatar');
@@ -1287,7 +1296,7 @@ function renderSelf() {
   els.selfSub.textContent = `本机 · ${selfDevice?.ip || location.hostname}`;
 }
 
-// --- 页面流程 ---
+// --- Page flow ---
 
 function enterChat(name) {
   chatName = name;
@@ -1334,7 +1343,7 @@ function leaveChat() {
   els.messages.innerHTML = "";
 }
 
-/** 输入框粘贴剪贴板图片时直接上传发送 */
+/** Upload and send images pasted from the clipboard into the input */
 async function handleComposerPaste(e) {
   const cd = e.clipboardData;
   if (!cd) return;
@@ -1358,7 +1367,7 @@ async function handleComposerPaste(e) {
   }
 }
 
-// --- 事件绑定 ---
+// --- Event bindings ---
 
 els.joinBtn.addEventListener("click", async () => {
   const name = els.deviceName.value.trim() || defaultDeviceName();
@@ -1405,7 +1414,7 @@ els.sideCopyUrl.addEventListener("click", async () => {
   els.sideCopyUrl.title = ok ? "已复制" : "复制失败";
   setTimeout(() => (els.sideCopyUrl.title = "复制地址"), 1600);
 });
-// 窗口在手机 / 桌面布局间切换：收起底部面板，更新输入框提示
+// Window switched between phone and desktop layouts: close the bottom sheet and update the input placeholder
 mobileLayout.addEventListener("change", () => {
   setDevicesPanel(false);
   if (isInChat()) renderTargetBar();
@@ -1445,7 +1454,7 @@ els.messages.addEventListener("click", (e) => {
 
   const link = e.target.closest(".file-download");
   if (!link || link.classList.contains("is-downloading")) return;
-  if (!needsBlobDownload()) return; // 移动端：交给原生 <a download>，立即响应
+  if (!needsBlobDownload()) return; // mobile: leave it to the native <a download>, which responds immediately
   e.preventDefault();
   downloadFile(link.dataset.fileId, link.dataset.fileName, link);
 });
@@ -1455,24 +1464,24 @@ els.copyChatBtn?.addEventListener("click", copyAllChat);
 els.sendBtn.addEventListener("click", sendText);
 els.messageInput.addEventListener("paste", handleComposerPaste);
 els.messageInput.addEventListener("keydown", (e) => {
-  // Enter 发送，Shift+Enter 换行
+  // Enter sends, Shift+Enter inserts a newline
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     sendText();
   }
 });
 
-// 📎 按钮触发 file input
+// The 📎 button opens the file input
 els.attachBtn.addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", async () => {
   const files = [...(els.fileInput.files || [])];
-  els.fileInput.value = ""; // 允许重复选择同一文件
+  els.fileInput.value = ""; // allow choosing the same file again
   for (const file of files) {
     await uploadAndSend(file);
   }
 });
 
-// --- 拖拽上传 ---
+// --- Drag-and-drop upload ---
 
 let dragDepth = 0;
 
@@ -1483,7 +1492,7 @@ function isFileDrag(e) {
 els.chatMain.addEventListener("dragenter", (e) => {
   if (!isFileDrag(e)) return;
   e.preventDefault();
-  dragDepth++; // 子元素间移动会触发成对的 enter/leave，用计数避免闪烁
+  dragDepth++; // moving between children fires paired enter/leave events; count them to avoid flicker
   els.dropOverlay.classList.remove("hidden");
 });
 els.chatMain.addEventListener("dragover", (e) => {
@@ -1501,12 +1510,12 @@ els.chatMain.addEventListener("drop", async (e) => {
   e.preventDefault();
   dragDepth = 0;
   els.dropOverlay.classList.add("hidden");
-  // entry 必须在 drop 事件同步阶段取出，await 之后 dataTransfer 会被清空
+  // Entries must be read synchronously in the drop handler; dataTransfer is cleared after an await
   const entries = [...(e.dataTransfer.items || [])]
     .filter((item) => item.kind === "file")
     .map((item) => item.webkitGetAsEntry?.());
   if (!entries.length || !entries.every(Boolean)) {
-    // 不支持 FileSystem Entry API 的浏览器：文件夹会表现为 0B 文件，只能照常上传
+    // Browsers without the FileSystem Entry API: folders show up as 0 B files and are uploaded as-is
     for (const file of [...e.dataTransfer.files]) await uploadAndSend(file);
     return;
   }
@@ -1526,11 +1535,11 @@ function entryFile(entry) {
   return new Promise((resolve, reject) => entry.file(resolve, reject));
 }
 
-// 递归列出目录下的所有文件，返回 [{ path, file }]，path 相对于 base
+// Recursively list all files under a directory as [{ path, file }], with path relative to base
 async function listDirectory(dir, base) {
   const reader = dir.createReader();
   const children = [];
-  // readEntries 每次最多返回一批（Chrome 为 100 条），需循环读到空为止
+  // readEntries returns one batch at a time (100 entries in Chrome); keep reading until it returns none
   for (;;) {
     const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
     if (!batch.length) break;
@@ -1545,7 +1554,7 @@ async function listDirectory(dir, base) {
   return out;
 }
 
-// 拖入文件夹时 dataTransfer.files 只给出一个 0B 的占位项，这里打包成一个 zip 整体发送
+// A dropped folder only yields a 0 B placeholder in dataTransfer.files; pack it into one zip and send that
 async function zipDirectory(dir) {
   const items = await listDirectory(dir, dir.name);
   if (!items.length) {
@@ -1559,7 +1568,7 @@ async function zipDirectory(dir) {
   hint.textContent = `正在打包「${dir.name}」…`;
   els.dropOverlay.classList.remove("hidden");
   try {
-    // 仅存储不压缩：局域网传输瓶颈不在带宽，压缩只会拖慢打包
+    // Store without compression: LAN transfers are not bandwidth-bound, and compressing only slows packing
     const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
     return new File([blob], `${dir.name}.zip`, { type: "application/zip" });
   } finally {
@@ -1568,7 +1577,7 @@ async function zipDirectory(dir) {
   }
 }
 
-// --- 图片预览 ---
+// --- Image preview ---
 
 function openImageViewer(img) {
   els.imageViewerImg.src = img.src;
@@ -1582,7 +1591,7 @@ els.imageViewerDownload.addEventListener("click", () => {
   const { fileId, fileName } = els.imageViewerDownload.dataset;
   downloadFile(fileId, fileName, els.imageViewerDownload);
 });
-// 点击图片以外的区域关闭（Esc 由 <dialog> 原生处理）
+// Close when clicking outside the image (Esc is handled natively by <dialog>)
 els.imageViewer.addEventListener("click", (e) => {
   if (e.target === els.imageViewer) els.imageViewer.close();
 });
@@ -1590,14 +1599,14 @@ els.imageViewer.addEventListener("close", () => {
   els.imageViewerImg.removeAttribute("src");
 });
 
-// --- 房间口令 ---
+// --- Room PIN ---
 
 function showPinRow(show) {
   els.pinRow.classList.toggle("hidden", !show);
   if (show) els.pinInput.value = "";
 }
 
-/** 提交口令，成功后服务端下发会话 cookie */
+/** Submit the PIN; on success the server issues a session cookie */
 async function submitPIN(pin) {
   if (!pin) return { ok: false, message: "请输入房间口令" };
   try {
@@ -1614,7 +1623,7 @@ async function submitPIN(pin) {
   }
 }
 
-/** 扫码链接里的 #pin=xxx 自动认证，然后从地址栏移除 */
+/** Sign in automatically with #pin=xxx from a scanned link, then remove it from the address bar */
 async function consumePINFromHash() {
   const m = location.hash.match(/(?:^#|&)pin=([^&]*)/);
   if (!m) return;
@@ -1622,7 +1631,7 @@ async function consumePINFromHash() {
   await submitPIN(decodeURIComponent(m[1]));
 }
 
-// --- 初始化 ---
+// --- Initialization ---
 
 initPlatformUI();
 initAutoHideScrollbars();
@@ -1637,7 +1646,7 @@ els.deviceName.value = savedName || defaultDeviceName();
   showPinRow(needPIN);
   if (info?.clientCount) els.joinOnline.textContent = `${info.clientCount} 台在线`;
 
-  // 带 ?auto=1 时跳过进入页（方便手机扫码后直接进聊天）
+  // With ?auto=1, skip the welcome screen (so phones go straight to the chat after scanning)
   if (location.search.includes("auto=1") && savedName && !needPIN) {
     enterChat(savedName);
   }

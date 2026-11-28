@@ -83,18 +83,18 @@ func TestResumableUpload(t *testing.T) {
 	}
 	sessURL := ts.URL + "/api/uploads/" + st.UploadID
 
-	// 第一片
+	// First chunk
 	if code := doJSON(t, http.MethodPut, sessURL+"?offset=0", data[:UploadChunkSize], &st); code != http.StatusOK || st.Offset != UploadChunkSize {
 		t.Fatalf("chunk 1: HTTP %d offset %d", code, st.Offset)
 	}
 
-	// offset 不匹配：409 并告知正确 offset
+	// Offset mismatch: 409 with the correct offset
 	var conflict uploadStateResponse
 	if code := doJSON(t, http.MethodPut, sessURL+"?offset=0", data[:10], &conflict); code != http.StatusConflict || conflict.Offset != UploadChunkSize {
 		t.Fatalf("conflict: HTTP %d offset %d", code, conflict.Offset)
 	}
 
-	// 断线后通过 GET 查询进度再继续
+	// After a disconnect, query progress with GET and resume
 	var state uploadStateResponse
 	if code := doJSON(t, http.MethodGet, sessURL, nil, &state); code != http.StatusOK || state.Offset != UploadChunkSize {
 		t.Fatalf("state: HTTP %d offset %d", code, state.Offset)
@@ -115,7 +115,8 @@ func TestResumableUpload(t *testing.T) {
 		t.Fatal("downloaded content differs")
 	}
 
-	// 完成后再查询：返回文件信息（客户端丢失完成响应时可恢复）
+	// Query after completion returns the file info, so a client that lost the
+	// final response can recover
 	var after uploadStateResponse
 	if code := doJSON(t, http.MethodGet, sessURL, nil, &after); code != http.StatusOK || after.File == nil {
 		t.Fatalf("after complete: HTTP %d file %+v", code, after.File)
@@ -219,7 +220,7 @@ func TestPurgeExpired(t *testing.T) {
 	doJSON(t, http.MethodPost, ts.URL+"/api/uploads", map[string]any{"name": "b", "size": 3}, &done)
 	doJSON(t, http.MethodPut, ts.URL+"/api/uploads/"+done.UploadID+"?offset=0", []byte("abc"), &done)
 
-	srv.purgeExpiredFiles(-time.Minute) // cutoff 在未来：全部过期
+	srv.purgeExpiredFiles(-time.Minute) // cutoff in the future: everything has expired
 
 	if code := doJSON(t, http.MethodGet, ts.URL+"/api/uploads/"+st.UploadID, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("stale session: want 404, got %d", code)

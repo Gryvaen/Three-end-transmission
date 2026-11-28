@@ -80,8 +80,9 @@ func TestAuthPIN(t *testing.T) {
 	}
 }
 
-// 放在反代后面：Secure cookie 取决于可信代理的 X-Forwarded-Proto，
-// 限速按真实客户端 IP，一人输错不能把经同一代理的其他人锁住。
+// Behind a reverse proxy: the Secure cookie flag follows X-Forwarded-Proto from a
+// trusted proxy, and rate limiting uses the real client IP, so one user's wrong
+// PINs cannot lock out everyone else behind the same proxy.
 func TestAuthBehindProxy(t *testing.T) {
 	trusted, _ := config.ParseTrustedProxies("127.0.0.1,::1")
 	_, ts := newTestServer(t, Config{PIN: "correct-horse", TrustedProxies: trusted})
@@ -118,7 +119,7 @@ func TestAuthBehindProxy(t *testing.T) {
 func TestAuthCookieNotSecureOnPlainHTTP(t *testing.T) {
 	_, ts := newTestServer(t, Config{PIN: "2468"})
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/auth", strings.NewReader(`{"pin":"2468"}`))
-	// 未配置可信代理：伪造的 X-Forwarded-Proto 无效
+	// No trusted proxy configured: a forged X-Forwarded-Proto is ignored
 	req.Header.Set("X-Forwarded-Proto", "https")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

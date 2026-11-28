@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// EnvAdvertiseIPs 解析 LANROOM_ADVERTISE_IP（逗号/空格/分号分隔）。
+// EnvAdvertiseIPs parses LANROOM_ADVERTISE_IP (separated by commas, spaces or
+// semicolons).
 func EnvAdvertiseIPs() []string {
 	raw := strings.TrimSpace(os.Getenv("LANROOM_ADVERTISE_IP"))
 	if raw == "" {
@@ -17,7 +18,8 @@ func EnvAdvertiseIPs() []string {
 	})
 }
 
-// CollectLANIPv4 扫描本机网卡，返回 RFC1918 局域网 IPv4（排除 Docker 172.16/12 等）。
+// CollectLANIPv4 scans local interfaces and returns RFC 1918 LAN IPv4
+// addresses, excluding Docker's 172.16/12 and similar ranges.
 func CollectLANIPv4() []string {
 	var addrs []string
 
@@ -61,7 +63,7 @@ func CollectLANIPv4() []string {
 	return addrs
 }
 
-// FilterLANIPv4 去重并只保留合法局域网 IPv4。
+// FilterLANIPv4 deduplicates raw and keeps only valid LAN IPv4 addresses.
 func FilterLANIPv4(raw []string) []string {
 	seen := make(map[string]struct{})
 	var out []string
@@ -85,7 +87,8 @@ func FilterLANIPv4(raw []string) []string {
 	return out
 }
 
-// IsVirtualInterface 是否为应忽略的虚拟/隧道网卡。
+// IsVirtualInterface reports whether name is a virtual or tunnel interface
+// that should be ignored.
 func IsVirtualInterface(name string) bool {
 	name = strings.ToLower(name)
 	virtualPrefixes := []string{
@@ -100,7 +103,8 @@ func IsVirtualInterface(name string) bool {
 	return false
 }
 
-// IsLANIPv4 是否为手机可访问的局域网 IPv4（172.16/12 多为 Docker，排除）。
+// IsLANIPv4 reports whether ip is a LAN IPv4 address a phone can reach.
+// 172.16/12 is excluded because it is usually Docker.
 func IsLANIPv4(ip net.IP) bool {
 	ip4 := ip.To4()
 	if ip4 == nil {
@@ -117,4 +121,3 @@ func IsLANIPv4(ip net.IP) bool {
 		return false
 	}
 }
-

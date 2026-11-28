@@ -1,14 +1,16 @@
 /**
- * LanRoom 界面样式
- * - 颜色全部走 :root 变量：浅色为默认，prefers-color-scheme: dark 时只替换变量
- * - 布局三档：手机（≤760px，底部面板选设备）/ 桌面双栏 / 宽屏三栏（≥1180px，右侧加入与传输）
- * - 不依赖外网字体：局域网里的设备可能连不上 Google Fonts
+ * LanRoom UI styles
+ * - All colors come from :root variables: light is the default, and
+ *   prefers-color-scheme: dark only swaps the variables
+ * - Three layouts: phone (<= 760px, bottom sheet for picking devices) / desktop
+ *   two columns / wide three columns (>= 1180px, join and transfers on the right)
+ * - No web fonts: devices on a LAN may not reach Google Fonts
  */
 
 :root {
   color-scheme: light;
 
-  /* 黑白灰单色系：主色即墨色；彩色只留给在线 / 断线 / 失败这类语义状态 */
+  /* Monochrome palette: the primary color is ink; color is reserved for states such as online / disconnected / failed */
   --bg: #fafafa;
   --surface: #ffffff;
   --surface-2: #f7f7f8;
@@ -86,7 +88,7 @@
   }
 }
 
-/* ---------- 基础 ---------- */
+/* ---------- Base ---------- */
 
 *,
 *::before,
@@ -152,7 +154,7 @@ button {
   white-space: nowrap;
 }
 
-/* 图标 sprite：SVG 元素上的 hidden 属性不生效，要显式收起，否则会撑出 300×150 的空白 */
+/* Icon sprite: the hidden attribute has no effect on SVG elements, so collapse it explicitly or it leaves a 300x150 gap */
 .icon-sprite {
   position: absolute;
   width: 0;
@@ -185,7 +187,7 @@ button {
   }
 }
 
-/* ---------- 按钮 ---------- */
+/* ---------- Buttons ---------- */
 
 button {
   cursor: pointer;
@@ -325,7 +327,7 @@ button:disabled {
   text-align: center;
 }
 
-/* ---------- 品牌 ---------- */
+/* ---------- Brand ---------- */
 
 .brand-mark {
   display: inline-flex;
@@ -349,7 +351,7 @@ button:disabled {
   height: 26px;
 }
 
-/* ---------- 进入页 ---------- */
+/* ---------- Welcome screen ---------- */
 
 #join-screen {
   display: flex;
@@ -490,7 +492,7 @@ button:disabled {
   line-height: 1.5;
 }
 
-/* ---------- 聊天页骨架 ---------- */
+/* ---------- Chat screen layout ---------- */
 
 #chat-screen {
   display: grid;
@@ -501,7 +503,7 @@ button:disabled {
   overflow: hidden;
 }
 
-/* ---------- 左栏：会话与设备 ---------- */
+/* ---------- Left column: conversations and devices ---------- */
 
 .sidebar {
   display: flex;
@@ -728,7 +730,7 @@ button.device-item:hover {
   display: none;
 }
 
-/* ---------- 中间：聊天 ---------- */
+/* ---------- Center: chat ---------- */
 
 .chat-main {
   position: relative;
@@ -823,7 +825,7 @@ button.device-item:hover {
   display: none;
 }
 
-/* 私聊：用带锁的描边标签区分，不换底色 */
+/* Direct chat: marked with an outlined lock tag instead of a different background */
 .dm-badge,
 .msg-private-tag {
   display: inline-flex;
@@ -844,7 +846,7 @@ button.device-item:hover {
   height: 12px;
 }
 
-/* ---------- 消息 ---------- */
+/* ---------- Messages ---------- */
 
 .messages {
   flex: 1;
@@ -941,7 +943,7 @@ button.device-item:hover {
   border-color: var(--accent);
 }
 
-/* 触屏：复制按钮一直显示，去掉描边避免喧宾夺主 */
+/* Touch screens: always show the copy button, without a border so it stays unobtrusive */
 @media (hover: none) {
   .msg-copy-btn {
     padding: 0 4px;
@@ -951,7 +953,7 @@ button.device-item:hover {
   }
 }
 
-/* 有鼠标的设备：悬停消息时才显示复制按钮 */
+/* Devices with a mouse: show the copy button only when hovering a message */
 @media (hover: hover) {
   .msg .msg-copy-btn {
     opacity: 0;
@@ -979,7 +981,7 @@ button.device-item:hover {
   color: var(--on-bubble-self);
 }
 
-/* 私聊气泡：对方为白底细线框，自己为墨色线框（普通消息是实心） */
+/* Direct message bubbles: peers get a white fill with a thin border, mine an ink border (normal messages are solid) */
 .msg.private .msg-bubble {
   background: var(--surface);
   border: 1px solid var(--line-strong);
@@ -1005,7 +1007,7 @@ button.device-item:hover {
   border: 1.5px solid var(--text);
 }
 
-/* 文件、上传卡片不用气泡底色，改为描边卡片 */
+/* File and upload cards use an outlined card instead of the bubble fill */
 .msg .msg-bubble.file-bubble,
 .msg .msg-bubble.upload-card {
   width: min(340px, 100%);
@@ -1091,7 +1093,7 @@ a.file-card.is-downloading .download-btn .icon {
   }
 }
 
-/* 文件图标：单色线框折角文档，扩展名写在中间 */
+/* File icon: monochrome outlined document with a folded corner and the extension in the middle */
 .ficon {
   width: 36px;
   height: 44px;
@@ -1118,7 +1120,7 @@ a.file-card.is-downloading .download-btn .icon {
   letter-spacing: 0.02em;
 }
 
-/* 上传中卡片 */
+/* Uploading card */
 .upload-card .file-card {
   padding-bottom: 10px;
 }
@@ -1167,7 +1169,7 @@ a.file-card.is-downloading .download-btn .icon {
   font-family: var(--font);
 }
 
-/* ---------- 输入区 ---------- */
+/* ---------- Composer ---------- */
 
 .composer {
   flex-shrink: 0;
@@ -1337,7 +1339,7 @@ a.file-card.is-downloading .download-btn .icon {
   height: 15px;
 }
 
-/* ---------- 拖拽上传 ---------- */
+/* ---------- Drag-and-drop upload ---------- */
 
 .drop-overlay {
   position: absolute;
@@ -1364,7 +1366,7 @@ a.file-card.is-downloading .download-btn .icon {
   color: var(--accent-ink);
 }
 
-/* ---------- 右栏：加入与传输（宽屏） ---------- */
+/* ---------- Right column: join and transfers (wide screens) ---------- */
 
 .side-panel {
   display: none;
@@ -1531,7 +1533,7 @@ a.file-card.is-downloading .download-btn .icon {
   white-space: nowrap;
 }
 
-/* 传输状态只用灰度区分，失败时文字变红 */
+/* Transfer states differ only in gray levels; failures turn the text red */
 .transfer-item { --tr: var(--text); --tr-ink: var(--muted); }
 .transfer-item.done { --tr: var(--field-line); }
 .transfer-item.retry { --tr: var(--muted); --tr-ink: var(--text); }
@@ -1551,7 +1553,7 @@ a.file-card.is-downloading .download-btn .icon {
   color: var(--tr-ink);
 }
 
-/* ---------- 弹层 ---------- */
+/* ---------- Dialogs ---------- */
 
 #info-dialog {
   width: min(420px, calc(100vw - 32px));
@@ -1660,7 +1662,7 @@ a.file-card.is-downloading .download-btn .icon {
   padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
-/* ---------- 宽屏：三栏 ---------- */
+/* ---------- Wide screens: three columns ---------- */
 
 @media (min-width: 1180px) {
   #chat-screen {
@@ -1671,13 +1673,13 @@ a.file-card.is-downloading .download-btn .icon {
     display: flex;
   }
 
-  /* 右栏已常驻二维码，左栏不再需要"邀请设备"按钮 */
+  /* The right column always shows the QR code, so the left column no longer needs the "邀请设备" (invite) button */
   #info-panel-btn {
     display: none;
   }
 }
 
-/* ---------- 手机：单栏 + 底部面板选择发送对象 ---------- */
+/* ---------- Phone: single column + bottom sheet for choosing the target ---------- */
 
 .sidebar-backdrop {
   display: none;
@@ -1773,7 +1775,7 @@ a.file-card.is-downloading .download-btn .icon {
     max-width: 88%;
   }
 
-  /* 手机屏幕窄：不显示对方头像，把宽度留给内容 */
+  /* Narrow phone screens: hide peer avatars to leave room for content */
   .msg > .avatar {
     display: none;
   }
@@ -1880,7 +1882,7 @@ a.file-card.is-downloading .download-btn .icon {
     height: 18px;
   }
 
-  /* 设备列表：从底部弹出的面板 */
+  /* Device list: a sheet that slides up from the bottom */
   .sidebar-backdrop {
     position: fixed;
     inset: 0;

@@ -1,7 +1,9 @@
-# Linux 宿主机网络模式（自动获取局域网 IP，无需手动设置 LANROOM_ADVERTISE_IP）
-# 启动：docker compose -f docker-compose.host.yml up -d --build
+# Linux host networking: LAN IPs are detected automatically, so
+# LANROOM_ADVERTISE_IP is not needed.
+# Start: docker compose -f docker-compose.host.yml up -d --build
 #
-# 注意：Docker Desktop 4.34+ 可选开启 host，但不等同 Linux 真实网卡环境；自动发现需单独实测。
+# Note: Docker Desktop 4.34+ can enable host networking, but it is not the same
+# as real Linux interfaces; test discovery separately there.
 
 services:
   lanroom:
@@ -17,9 +19,9 @@ services:
       LANROOM_UPLOAD_DIR: /data/uploads
       LANROOM_ADVERTISE_IP: ${LANROOM_ADVERTISE_IP:-}
       LANROOM_MAX_UPLOAD_MB: ${LANROOM_MAX_UPLOAD_MB:-}
-      # 可选：消息与文件保留时长（如 30m、24h），默认 1h
+      # Optional: how long messages and files are kept (e.g. 30m, 24h); default 1h
       LANROOM_RETENTION: ${LANROOM_RETENTION:-}
-      # 可选：房间口令，设置后新设备需输入口令才能加入
+      # Optional: room PIN; new devices must enter it to join
       LANROOM_PIN: ${LANROOM_PIN:-}
     volumes:
       - lanroom-uploads:/data/uploads

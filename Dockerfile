@@ -31,7 +31,7 @@ RUN chmod +x /app/docker-entrypoint.sh \
     && mkdir -p /data/uploads \
     && chown -R lanroom:lanroom /app /data/uploads
 
-# entrypoint 以 root 修正卷权限后 su-exec 降权
+# The entrypoint fixes volume permissions as root, then drops privileges with su-exec
 USER root
 
 ENV LANROOM_UPLOAD_DIR=/data/uploads

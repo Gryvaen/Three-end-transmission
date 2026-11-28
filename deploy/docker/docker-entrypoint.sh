@@ -1,5 +1,5 @@
 #!/bin/sh
-# 修正上传目录权限后，以 lanroom 用户启动 Hub。
+# Fix upload directory permissions, then start the hub as the lanroom user.
 set -e
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -12,8 +12,9 @@ else
 	RUN_USER=""
 fi
 
-# 不在这里固化 LANROOM_ADVERTISE_IP：host 网络下 Hub 会实时扫描网卡，
-# 启动时写死的 IP 在 DHCP 变更后会过期，导致连接信息出现两个地址。
+# Do not pin LANROOM_ADVERTISE_IP here: with host networking the hub scans
+# interfaces live, and an IP fixed at startup goes stale after a DHCP change,
+# so the connection info would show two addresses.
 if [ -n "${LANROOM_ADVERTISE_IP:-}" ]; then
 	echo "lanroom: advertise IP ${LANROOM_ADVERTISE_IP}"
 fi

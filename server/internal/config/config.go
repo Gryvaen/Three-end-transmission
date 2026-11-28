@@ -13,14 +13,16 @@ import (
 const (
 	DefaultPort = 8787
 
-	// DefaultMaxUploadMB 单文件上传默认上限（局域网互传，适当放宽）。
+	// DefaultMaxUploadMB is the default per-file upload limit, kept generous for
+	// LAN transfers.
 	DefaultMaxUploadMB = 500
-	// MaxUploadCapMB 环境变量可设置的上限封顶，防止误配占满磁盘。
+	// MaxUploadCapMB caps what the environment variable may set, so a typo
+	// cannot let uploads fill the disk.
 	MaxUploadCapMB = 4096
 )
 
-// MaxUploadBytes 返回允许的单文件上传字节数。
-// 环境变量 LANROOM_MAX_UPLOAD_MB，例如 1024 表示 1 GiB。
+// MaxUploadBytes returns the maximum size of a single upload in bytes, from
+// LANROOM_MAX_UPLOAD_MB (for example, 1024 means 1 GiB).
 func MaxUploadBytes() int64 {
 	mb := DefaultMaxUploadMB
 	if raw := strings.TrimSpace(os.Getenv("LANROOM_MAX_UPLOAD_MB")); raw != "" {
@@ -34,19 +36,20 @@ func MaxUploadBytes() int64 {
 	return int64(mb) << 20
 }
 
-// MaxUploadMB 与 MaxUploadBytes 对应的 MiB 数（用于 API / 日志展示）。
+// MaxUploadMB returns MaxUploadBytes in MiB, for the API and logs.
 func MaxUploadMB() int {
 	return int(MaxUploadBytes() >> 20)
 }
 
 const (
-	// DefaultRetention 消息历史与上传文件的默认保留时长。
+	// DefaultRetention is how long message history and uploaded files are kept
+	// by default.
 	DefaultRetention = time.Hour
 	minRetention     = time.Minute
 )
 
-// Retention 返回消息与文件的保留时长。
-// 环境变量 LANROOM_RETENTION，Go duration 格式，例如 30m、24h。
+// Retention returns how long messages and files are kept, from
+// LANROOM_RETENTION in Go duration syntax (for example, 30m or 24h).
 func Retention() time.Duration {
 	raw := strings.TrimSpace(os.Getenv("LANROOM_RETENTION"))
 	if raw == "" {
@@ -62,18 +65,20 @@ func Retention() time.Duration {
 	return d
 }
 
-// PIN 返回房间口令（LANROOM_PIN），为空表示不启用口令。
+// PIN returns the room PIN (LANROOM_PIN). Empty means no PIN is required.
 func PIN() string {
 	return strings.TrimSpace(os.Getenv("LANROOM_PIN"))
 }
 
-// PublicURL 返回公网访问地址（LANROOM_PUBLIC_URL），例如 https://drop.example.com。
-// 为空表示局域网模式；设置后加入地址与二维码都使用它。
+// PublicURL returns the public address (LANROOM_PUBLIC_URL), for example
+// https://drop.example.com. Empty means LAN mode; when set, the join URL and
+// QR code use it.
 func PublicURL() (string, error) {
 	return ParsePublicURL(os.Getenv("LANROOM_PUBLIC_URL"))
 }
 
-// ParsePublicURL 校验公网地址：必须是带 host 的 http/https URL，不能带路径（不支持子路径部署）。
+// ParsePublicURL validates a public address: it must be an http or https URL
+// with a host and no path (serving under a sub-path is not supported).
 func ParsePublicURL(raw string) (string, error) {
 	raw = strings.TrimRight(strings.TrimSpace(raw), "/")
 	if raw == "" {
@@ -95,8 +100,9 @@ func ParsePublicURL(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// ListenAddr 返回监听地址（LANROOM_LISTEN），为空时监听所有网卡的 port。
-// 放在 Nginx 后面时设为 127.0.0.1:8787，只让反代访问。
+// ListenAddr returns the listen address (LANROOM_LISTEN), or port on all
+// interfaces when unset. Behind Nginx, set it to 127.0.0.1:8787 so only the
+// proxy can connect.
 func ListenAddr(port int) string {
 	if addr := strings.TrimSpace(os.Getenv("LANROOM_LISTEN")); addr != "" {
 		return addr
@@ -104,8 +110,9 @@ func ListenAddr(port int) string {
 	return fmt.Sprintf(":%d", port)
 }
 
-// TrustedProxies 返回可信反向代理（LANROOM_TRUSTED_PROXIES，逗号/空格分隔的 IP 或 CIDR）。
-// 只有来自这些地址的请求才会读取 X-Forwarded-For / X-Real-IP / X-Forwarded-Proto。
+// TrustedProxies returns the trusted reverse proxies (LANROOM_TRUSTED_PROXIES,
+// IPs or CIDRs separated by commas or spaces). X-Forwarded-For, X-Real-IP and
+// X-Forwarded-Proto are read only from requests coming from these addresses.
 func TrustedProxies() ([]*net.IPNet, error) {
 	return ParseTrustedProxies(os.Getenv("LANROOM_TRUSTED_PROXIES"))
 }

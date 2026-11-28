@@ -2,7 +2,8 @@ package hub
 
 import "strings"
 
-// ParsePlatform 从显式参数或 User-Agent 推断客户端平台。
+// ParsePlatform infers the client platform from an explicit parameter or the
+// User-Agent.
 func ParsePlatform(explicit, userAgent string) Platform {
 	if explicit != "" {
 		return Platform(strings.ToLower(explicit))
