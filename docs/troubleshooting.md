@@ -80,7 +80,7 @@ sudo tcpdump -ni wlan0 udp port 8788
 
 ### Flutter SDK 下的 `processResources` 无法删除目录
 
-若错误路径是 `/opt/dev/flutter/packages/flutter_tools/gradle/build/...`，通常涉及共享 SDK 中旧构建文件的权限。当前项目会将 Flutter Gradle 插件源码复制到项目的 `mobile/android/.gradle/flutter-tools/` 后构建，避免写共享 SDK。先确认代码已更新，再从 `mobile/` 重试 `flutter pub get`、`flutter run -d <Android设备ID>`。不要用 `sudo flutter run`。
+若错误路径是 `/opt/dev/flutter/packages/flutter_tools/gradle/build/...`，通常涉及共享 SDK 中旧构建文件的权限。当前项目会将 Flutter Gradle 插件源码复制到项目的 `app/android/.gradle/flutter-tools/` 后构建，避免写共享 SDK。先确认代码已更新，再从 `app/` 重试 `flutter pub get`、`flutter run -d <Android设备ID>`。不要用 `sudo flutter run`。
 
 若仍失败，检查本项目构建目录是否由其他用户创建，并保留完整 Gradle 错误及 `flutter doctor -v` 输出；不要直接递归修改整个 SDK 权限。
 

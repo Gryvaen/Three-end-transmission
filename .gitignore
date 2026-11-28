@@ -1,7 +1,7 @@
 # 忽略编译产物
-/lanroom
-/lanroom-cli
-/lanroom.exe
+/server/lanroom
+/server/lanroom-cli
+/server/lanroom.exe
 *.exe
 
 # Go

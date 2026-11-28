@@ -1,6 +1,6 @@
 # LanRoom 客户端（Android / Windows）
 
-Flutter 原生客户端，与仓库内 Go 服务端和网页互通。支持前台自动发现、口令登录、设备列表、群聊/私信、文件上传续传和下载保存。同一个工程同时构建 Android App 和 Windows 桌面 App；Windows 版另外内置服务端，见 [Windows 桌面版](#windows-桌面版)。目录名 `mobile/` 和包名 `lanroom_mobile` 为历史沿用。
+Flutter 原生客户端，与仓库内 Go 服务端和网页互通。支持前台自动发现、口令登录、设备列表、群聊/私信、文件上传续传和下载保存。同一个工程同时构建 Android App 和 Windows 桌面 App；Windows 版另外内置服务端，见 [Windows 桌面版](#windows-桌面版)。包名 `lanroom_mobile` 为历史沿用。
 
 ## 普通用户：安装与使用
 
@@ -9,7 +9,7 @@ Flutter 原生客户端，与仓库内 Go 服务端和网页互通。支持前�
 ```sh
 # 从仓库根目录安装本地 debug APK，手机需启用 USB 调试并授权
 adb devices
-adb install -r mobile/build/app/outputs/flutter-apk/app-debug.apk
+adb install -r app/build/app/outputs/flutter-apk/app-debug.apk
 ```
 
 也可将 APK 复制到手机，按系统提示允许对应来源安装。debug 包仅供开发测试，不代表正式签名发布包；升级出现签名冲突时应先确认签名来源，卸载会丢失本地身份和任务。
@@ -20,16 +20,17 @@ adb install -r mobile/build/app/outputs/flutter-apk/app-debug.apk
 
 需要 Flutter 3.47 / Dart 3.13 或兼容版本、JDK 17+、Android SDK 36。最低 Android 7（API 24）。
 
-以下先从仓库根目录开始。可用 `flutter doctor -v` 检查环境、`flutter devices` 查看已授权 Android 设备。先在电脑启动新版服务端：
+以下命令从仓库根目录开始。可用 `flutter doctor -v` 检查环境、`flutter devices` 查看已授权 Android 设备。先在电脑启动新版服务端：
 
 ```sh
+cd server
 go run .
 ```
 
 在手机与电脑连接同一局域网后：
 
 ```sh
-cd mobile
+cd app
 flutter pub get
 flutter run -d <Android设备ID>
 ```
@@ -105,34 +106,35 @@ GitHub Actions 的 `desktop` 工作流（`.github/workflows/desktop.yml`）在 `
 需要 Windows 10/11、Visual Studio 2022（「使用 C++ 的桌面开发」工作负载）、Flutter 3.47 和 Go 1.26.2+。在仓库根目录：
 
 ```powershell
-go build -trimpath -ldflags "-s -w -H windowsgui" -o mobile/windows/lanroom/lanroom-server.exe .
-cd mobile
+cd server
+go build -trimpath -ldflags "-s -w -H windowsgui" -o ../app/windows/lanroom/lanroom-server.exe .
+cd ../app
 flutter pub get
 flutter build windows --release
 ```
 
 产物位于 `build\windows\x64\runner\Release\`。没有 `lanroom-server.exe` 时同样能构建，此时 App 只作为客户端使用，界面不显示服务器面板。
 
-Flutter 的 Windows 版不能在 Linux 上交叉编译。在 Linux 上调试桌面布局可以用 `flutter run -d linux`：先执行 `go build -o mobile/linux/lanroom/lanroom-server .`，构建时会把它装进 bundle。Linux 版只用于开发调试，凭据不加密。
+Flutter 的 Windows 版不能在 Linux 上交叉编译。在 Linux 上调试桌面布局可以用 `flutter run -d linux`：先在 `server/` 下执行 `go build -o ../app/linux/lanroom/lanroom-server .`，构建时会把它装进 bundle。Linux 版只用于开发调试，凭据不加密。
 
 ## 测试
 
 ```sh
-go test ./...
-cd mobile
+(cd server && go test ./...)
+cd app
 flutter analyze
 flutter test
 flutter test integration_test/lan_test.dart -d <Android设备ID>
 ```
 
-`test/local_server_test.dart` 会从仓库根目录 `go build` 一份服务端，验证启动、自连、上传不删原文件、端口冲突和 stdin 关闭退出。没有 Go 工具链时这些用例会跳过。`test/desktop_bridge_test.dart` 中的 DPAPI 和网卡枚举只在 Windows 上运行，CI 的 Windows job 会执行。
+`test/local_server_test.dart` 会从 `../server` `go build` 一份服务端，验证启动、自连、上传不删原文件、端口冲突和 stdin 关闭退出。没有 Go 工具链时这些用例会跳过。`test/desktop_bridge_test.dart` 中的 DPAPI 和网卡枚举只在 Windows 上运行，CI 的 Windows job 会执行。
 
 真机集成测试要求：独立测试服务使用 HTTP `18787`、UDP `8788`、口令 `mobile-test-2026`。不要把测试服务口令用于日常服务。电脑运行：
 
 ```sh
 LANROOM_DATA_DIR=/tmp/lanroom-test-data \
 LANROOM_UPLOAD_DIR=/tmp/lanroom-test-uploads \
-LANROOM_PIN=mobile-test-2026 go run . -port 18787
+LANROOM_PIN=mobile-test-2026 go run . -port 18787   # 在 server/ 目录下执行
 ```
 
-测试使用手机真实接口发现服务器，不依赖 `adb reverse`。集成测试中的额外客户端是协议测试对端，网页实际互通需另做浏览器验证。测试结果见 [TEST_RESULTS.md](TEST_RESULTS.md)。这些是历史验证记录，不代表当前电脑、手机或网络自动通过；真实地址变更、所有路由器及后台持续在线未获得普遍验证。
+测试使用手机真实接口发现服务器，不依赖 `adb reverse`。集成测试中的额外客户端是协议测试对端，网页实际互通需另做浏览器验证。测试结果见 [TEST_RESULTS.md](../docs/testing/TEST_RESULTS.md)。这些是历史验证记录，不代表当前电脑、手机或网络自动通过；真实地址变更、所有路由器及后台持续在线未获得普遍验证。

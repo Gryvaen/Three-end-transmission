@@ -4,7 +4,7 @@
 
 ## 1. 启动并确认服务可用
 
-电脑运行 `go run .`，或启动 Linux host Compose。电脑浏览器打开 `http://127.0.0.1:8787`，应看到 LanRoom 页面；终端需保持运行。可用以下命令检查 HTTP 接口：
+电脑在 `server/` 目录下运行 `go run .`，或启动 Linux host Compose。电脑浏览器打开 `http://127.0.0.1:8787`，应看到 LanRoom 页面；终端需保持运行。可用以下命令检查 HTTP 接口：
 
 ```bash
 curl --fail http://127.0.0.1:8787/api/info
@@ -22,7 +22,7 @@ curl --fail http://127.0.0.1:8787/api/info
 
 ### 使用 Android App
 
-按 [Android 指南](../mobile/README.md)安装后，手机与电脑连接同一局域网，打开 App 等待约三秒发现结果：
+按 [Android 指南](../app/README.md)安装后，手机与电脑连接同一局域网，打开 App 等待约三秒发现结果：
 
 - 首次仅一个兼容服务：自动连接；多个服务：选择目标服务。
 - 以后优先寻找上次选择的服务 UUID，IP 改变后仍可识别。

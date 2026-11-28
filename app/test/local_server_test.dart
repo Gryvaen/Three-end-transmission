@@ -23,7 +23,7 @@ Future<void> until(bool Function() condition) async {
   }
 }
 
-// Exercises the real Go server built from the repository root.
+// Exercises the real Go server built from ../server.
 void main() {
   late Directory temp;
   String? binary;
@@ -37,7 +37,7 @@ void main() {
         '-o',
         out,
         '.',
-      ], workingDirectory: '..');
+      ], workingDirectory: '../server');
       if (result.exitCode == 0) {
         binary = out;
       } else {

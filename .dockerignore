@@ -3,10 +3,11 @@
 .idea
 .vscode
 *.swp
-lanroom
-lanroom.exe
-*.exe
-uploads/
 .env
-mobile/
 .playwright-cli/
+*.exe
+server/lanroom
+server/lanroom-cli
+**/uploads/
+app/
+docs/

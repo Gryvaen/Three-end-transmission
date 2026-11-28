@@ -26,7 +26,7 @@ LanRoom 由 Go 服务端、内嵌网页和可选的 Flutter 客户端（Android�
 
 ```bash
 git clone https://github.com/Gryvaen/Three-end-transmission.git
-cd Three-end-transmission
+cd Three-end-transmission/server
 go run .
 ```
 
@@ -35,7 +35,7 @@ go run .
 需要口令时，在启动前设置环境变量（以下为 Linux/macOS shell 示例）：
 
 ```bash
-LANROOM_PIN='请替换成自己的口令' go run .
+LANROOM_PIN='请替换成自己的口令' go run .   # 在 server/ 目录下执行
 ```
 
 ### 方式二：Linux Docker
@@ -51,13 +51,13 @@ docker compose -f docker-compose.host.yml logs --tail 50
 
 ### 使用 Android App
 
-电脑保持新版 Go 服务运行，手机连接同一局域网，然后安装自行构建的 APK。构建方法见 [Android 指南](mobile/README.md)，仓库不保证提供现成的 APK 下载。
+电脑保持新版 Go 服务运行，手机连接同一局域网，然后安装自行构建的 APK。构建方法见 [Android 指南](app/README.md)，仓库不保证提供现成的 APK 下载。
 
 打开 App：首次发现一个服务时自动连接，多个时选择；需要口令时输入口令。看到设备列表后，先与电脑网页互发一条文字，再尝试小文件。没找到服务时进入「连接排查」，也可用「手动连接」验证 HTTP 是否可达。
 
 ### 使用 Windows App
 
-Windows 用户可以不装 Go：从 GitHub Actions 的 `desktop` 工作流（或 Release）下载 `LanRoom-windows-x64.zip`，解压后运行 `LanRoom.exe`，打开左侧「本机作为服务器」。首次启动时 Windows 防火墙会弹窗，请允许「专用网络」。手机 App 会自动发现这台电脑，其他设备扫描面板里的二维码即可加入。也可以不开启服务器，只把它当作客户端连接别处的 LanRoom。详见 [客户端指南](mobile/README.md#windows-桌面版)。
+Windows 用户可以不装 Go：从 GitHub Actions 的 `desktop` 工作流（或 Release）下载 `LanRoom-windows-x64.zip`，解压后运行 `LanRoom.exe`，打开左侧「本机作为服务器」。首次启动时 Windows 防火墙会弹窗，请允许「专用网络」。手机 App 会自动发现这台电脑，其他设备扫描面板里的二维码即可加入。也可以不开启服务器，只把它当作客户端连接别处的 LanRoom。详见 [客户端指南](app/README.md#windows-桌面版)。
 
 ## 开始使用
 
@@ -79,9 +79,9 @@ Android 主要面向前台使用，不保证锁屏后持续在线。UDP 广播�
 - [使用手册](docs/usage.md)：首次连接、群聊私信、文件收发、恢复连接。
 - [部署指南](docs/deployment.md)：直接运行、Docker、更新维护、Nginx、Tailscale。
 - [配置参考](docs/configuration.md)：环境变量、端口、服务 UUID、限制。
-- [客户端指南](mobile/README.md)：Android / Windows 构建安装、真机运行、客户端行为。
+- [客户端指南](app/README.md)：Android / Windows 构建安装、真机运行、客户端行为。
 - [排错指南](docs/troubleshooting.md)：发现失败、Mihomo、构建和传输问题。
 - [API 文档](docs/api.md)：HTTP、WebSocket 和 UDP 发现协议。
-- [历史测试记录](mobile/TEST_RESULTS.md)：已通过及受环境限制未验证的项目，不代表所有网络环境均已通过。
+- [历史测试记录](docs/testing/TEST_RESULTS.md)：已通过及受环境限制未验证的项目，不代表所有网络环境均已通过。
 
 参与开发见 [贡献指南](CONTRIBUTING.md)，安全问题见 [SECURITY.md](SECURITY.md)。项目使用 [MIT 许可证](LICENSE)。

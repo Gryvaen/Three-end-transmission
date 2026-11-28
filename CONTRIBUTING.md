@@ -22,38 +22,43 @@ Requirements:
 
 ```bash
 git clone https://github.com/Gryvaen/Three-end-transmission.git
-cd Three-end-transmission
+cd Three-end-transmission/server
 go run .
 ```
 
-The frontend in `web/` is embedded into the binary with `go:embed`, so restart the server after editing it. It is plain HTML, CSS and JavaScript, with no build step and no dependencies.
+The frontend in `server/web/` is embedded into the binary with `go:embed`, so restart the server after editing it. It is plain HTML, CSS and JavaScript, with no build step and no dependencies.
 
 ## Project layout
 
 ```
-main.go              Entry point: config, embedded frontend, HTTP server
-internal/config/     Environment variable parsing
-internal/hub/        WebSocket hub, message protocol, device identity
-internal/discovery/  UDP discovery and persistent service identity
-internal/netutil/    LAN IP detection
-internal/server/     HTTP routes, resumable uploads, PIN auth, proxy handling
-mobile/              Flutter Android app, tests and build instructions
-web/                 Embedded browser frontend
-deploy/              Reverse proxy examples
-docs/                User documentation (Chinese)
+server/                     Go server (module root: go.mod lives here)
+  main.go                   Entry point: config, embedded frontend, HTTP server
+  internal/config/          Environment variable parsing
+  internal/hub/             WebSocket hub, message protocol, device identity
+  internal/discovery/       UDP discovery and persistent service identity
+  internal/netutil/         LAN IP detection
+  internal/server/          HTTP routes, resumable uploads, PIN auth, proxy handling
+  web/                      Browser frontend, embedded into the binary
+app/                        Flutter client (Android, Windows, Linux for development)
+deploy/docker/              Container entrypoint script
+deploy/nginx/               Reverse proxy example
+docs/                       User documentation (Chinese)
+docs/testing/               Recorded device test results and screenshots
+Dockerfile, docker-compose*.yml   Container build and deployment variants
 ```
 
-For Android development, follow the [mobile guide](mobile/README.md). From `mobile/`, run `flutter pub get`, `flutter analyze`, `flutter test` and `flutter build apk --debug`. Device integration tests require the separate LAN test service described there. Do not substitute `adb reverse` for LAN discovery validation.
+For Android development, follow the [client guide](app/README.md). From `app/`, run `flutter pub get`, `flutter analyze`, `flutter test` and `flutter build apk --debug`. Device integration tests require the separate LAN test service described there. Do not substitute `adb reverse` for LAN discovery validation.
 
 ## Before you submit
 
 ```bash
+cd server
 gofmt -l .        # should print nothing for files you changed
 go vet ./...
 go test ./...
 ```
 
-- Add or update tests for server-side changes. The tests in `internal/server` show how to drive the HTTP API and WebSocket with `httptest`.
+- Add or update tests for server-side changes. The tests in `server/internal/server` show how to drive the HTTP API and WebSocket with `httptest`.
 - For UI changes, test on at least one phone as well as a desktop browser; many past bugs only appeared on mobile.
 - Update `docs/` when you change configuration, the API or deployment steps, and add an entry under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
 

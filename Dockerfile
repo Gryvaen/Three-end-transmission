@@ -10,10 +10,10 @@ WORKDIR /src
 
 RUN apk add --no-cache ca-certificates git
 
-COPY go.mod go.sum ./
+COPY server/go.mod server/go.sum ./
 RUN go mod download
 
-COPY . .
+COPY server/ .
 
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/lanroom .
 
@@ -25,7 +25,7 @@ RUN apk add --no-cache ca-certificates tzdata wget iproute2 su-exec \
 WORKDIR /app
 
 COPY --from=builder /out/lanroom /app/lanroom
-COPY scripts/docker-entrypoint.sh /app/docker-entrypoint.sh
+COPY deploy/docker/docker-entrypoint.sh /app/docker-entrypoint.sh
 
 RUN chmod +x /app/docker-entrypoint.sh \
     && mkdir -p /data/uploads \

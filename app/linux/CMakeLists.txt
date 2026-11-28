@@ -94,8 +94,9 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}/lib")
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 
-# Optional bundled Go server (go build -o mobile/linux/lanroom/lanroom-server .),
-# used to develop the desktop "本机作为服务器" panel off Windows.
+# Optional bundled Go server, built from server/ with
+#   go build -o ../app/linux/lanroom/lanroom-server .
+# Used to develop the desktop "host on this PC" panel (本机作为服务器) off Windows.
 install(FILES "${PROJECT_SOURCE_DIR}/lanroom/lanroom-server"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime OPTIONAL
   PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE

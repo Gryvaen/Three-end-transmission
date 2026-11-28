@@ -78,8 +78,9 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
-# Bundled Go server for "本机作为服务器". Build it first with
-#   go build -ldflags "-H windowsgui" -o mobile/windows/lanroom/lanroom-server.exe .
+# Bundled Go server for the "host on this PC" panel (本机作为服务器).
+# Build it first from server/ with
+#   go build -ldflags "-H windowsgui" -o ../app/windows/lanroom/lanroom-server.exe .
 # Without it the app still works as a client only.
 install(FILES "${PROJECT_SOURCE_DIR}/lanroom/lanroom-server.exe"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime OPTIONAL)
