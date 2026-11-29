@@ -10,6 +10,7 @@
 ## 直接运行
 
 ```bash
+cd server
 go build -o lanroom .
 ./lanroom -port 8787
 ```
@@ -230,4 +231,4 @@ docker compose -f docker-compose.host.yml down
 
 更新、重启和停止都会中断正在进行的传输。即便保留卷，下次启动仍清理旧上传文件；先通知使用者保存需要的文件。不要使用 `down -v` 保留数据，它会删除命名卷（包括已配置的身份卷）。
 
-直接运行时停止旧进程、重新 `go build -o lanroom .`，然后用原环境变量启动。Tailscale 实例停止容器不会自动删除 Serve 转发，需单独检查 Serve 状态。
+直接运行时停止旧进程、在 `server/` 下重新 `go build -o lanroom .`，然后用原环境变量启动。Tailscale 实例停止容器不会自动删除 Serve 转发，需单独检查 Serve 状态。

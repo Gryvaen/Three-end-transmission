@@ -1,22 +1,22 @@
-# 忽略编译产物
-/lanroom
-/lanroom-cli
-/lanroom.exe
+# Build output
+/server/lanroom
+/server/lanroom-cli
+/server/lanroom.exe
 *.exe
 
 # Go
 /vendor/
 
-# 编辑器
+# Editors
 .idea/
 .vscode/
 *.swp
 
-# 上传临时文件（本地调试）
+# Uploads from local debugging
 uploads/
 
-# 本地部署配置（可能含房间口令）
+# Local deployment config (may contain the room PIN)
 .env
 
-# 浏览器验证临时输出
+# Temporary output from browser checks
 /.playwright-cli/

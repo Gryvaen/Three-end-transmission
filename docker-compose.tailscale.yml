@@ -1,9 +1,10 @@
-# LanRoom Tailscale 实例（配合 tailscale serve，见 docs/deployment.md）
-# 可与 docker-compose.host.yml 的局域网实例同时运行：独立项目名、端口 8788、独立数据卷。
-# 在 .env 中设置（用 TS_ 前缀，避免口令影响局域网实例）：
-#   LANROOM_TS_URL=https://<机器名>.<tailnet>.ts.net
-#   LANROOM_TS_PIN=<至少 8 位的口令>
-# 启动：
+# LanRoom Tailscale instance, served with tailscale serve (see docs/deployment.md)
+# Runs alongside the LAN instance from docker-compose.host.yml, with its own
+# project name, port 8788 and volume.
+# Set in .env (the TS_ prefix keeps this PIN off the LAN instance):
+#   LANROOM_TS_URL=https://<machine>.<tailnet>.ts.net
+#   LANROOM_TS_PIN=<a PIN of at least 8 characters>
+# Start:
 #   docker compose -f docker-compose.tailscale.yml up -d --build
 #   tailscale serve --bg 8788
 
