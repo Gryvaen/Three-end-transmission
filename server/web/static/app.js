@@ -122,6 +122,11 @@ let chatName = null;
 let reconnectTimer = null;
 /** Consecutive failed reconnects, for exponential backoff (so brief server hiccups do not trigger rapid reconnects that make drops feel worse) */
 let reconnectAttempts = 0;
+/** When the page was hidden, or when the system file picker was opened. */
+let hiddenAt = 0;
+let pickerOpenedAt = 0;
+/** Past this, a frozen mobile tab may still report the socket as OPEN after the server has dropped it. */
+const STALE_SOCKET_MS = 20000;
 /** Messages in the current session, for copy-all */
 let chatLog = [];
 /** Uploads in progress; cancelled when leaving the chat */
@@ -856,13 +861,14 @@ function connect(name) {
 }
 
 /**
- * When a phone goes to the background or locks, the connection may drop silently.
- * Check and reconnect as soon as the page is visible again, instead of waiting up
- * to 60s for the pong timeout (which shows up as "connected, but nothing sends").
+ * When a phone locks, or the system file picker covers the tab, the browser
+ * freezes the page. The socket can die while readyState is still OPEN.
+ * `force` replaces that socket instead of trusting it.
  */
-function reconnectIfStale() {
+function reconnectIfStale(force = false) {
   if (!isInChat() || !chatName) return;
-  if (isOpen()) return;
+  if (ws && ws.readyState === WebSocket.CONNECTING && !force) return;
+  if (isOpen() && !force) return;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -871,17 +877,36 @@ function reconnectIfStale() {
   connect(chatName);
 }
 
+/** Open a socket if needed and wait until it is usable. */
+async function ensureConnected(timeoutMs = 15000, force = false) {
+  if (!isInChat() || !chatName) return false;
+  const connecting = ws && ws.readyState === WebSocket.CONNECTING;
+  // A stale OPEN socket must be replaced. One that is already reconnecting can be waited on.
+  if ((force && isOpen()) || (!isOpen() && !connecting)) reconnectIfStale(true);
+  return waitForOpen(timeoutMs);
+}
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") reconnectIfStale();
+  if (document.visibilityState === "hidden") {
+    hiddenAt = Date.now();
+    return;
+  }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0;
+  reconnectIfStale(away > STALE_SOCKET_MS);
 });
-window.addEventListener("pageshow", reconnectIfStale);
+window.addEventListener("pageshow", () => reconnectIfStale(false));
 
 /** Send a chat message; an empty `to` means broadcast. Returns false when not connected */
 function sendWS(payload, to) {
   if (!isOpen()) return false;
   const msg = { type: "message", payload };
   if (to?.length) msg.to = to;
-  ws.send(JSON.stringify(msg));
+  try {
+    ws.send(JSON.stringify(msg));
+  } catch {
+    return false;
+  }
   return true;
 }
 
@@ -1166,7 +1191,7 @@ function renderTransfers() {
  */
 async function uploadAndSend(file) {
   if (!isInChat()) return; // left the chat: skip the remaining files of a batch upload
-  if (!isOpen()) {
+  if (!(await ensureConnected())) {
     alert("未连接聊天室，无法发送文件。请确认顶部显示「已连接」后再试。");
     return;
   }
@@ -1471,11 +1496,18 @@ els.messageInput.addEventListener("keydown", (e) => {
   }
 });
 
-// The 📎 button opens the file input
-els.attachBtn.addEventListener("click", () => els.fileInput.click());
+// The 📎 button opens the file input. The system picker freezes this tab.
+els.attachBtn.addEventListener("click", () => {
+  pickerOpenedAt = Date.now();
+  els.fileInput.click();
+});
 els.fileInput.addEventListener("change", async () => {
   const files = [...(els.fileInput.files || [])];
   els.fileInput.value = ""; // allow choosing the same file again
+  const away = pickerOpenedAt ? Date.now() - pickerOpenedAt : 0;
+  pickerOpenedAt = 0;
+  hiddenAt = 0;
+  if (away > STALE_SOCKET_MS) await ensureConnected(15000, true);
   for (const file of files) {
     await uploadAndSend(file);
   }

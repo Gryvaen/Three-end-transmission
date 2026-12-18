@@ -13,8 +13,13 @@ import (
 )
 
 const (
-	writeWait      = 10 * time.Second
-	pongWait       = 60 * time.Second
+	writeWait = 10 * time.Second
+	// Phones open the system file picker on top of the browser tab. The tab is
+	// frozen and cannot answer a ping, so a short deadline dropped the device
+	// while the user was still choosing a file. Ten minutes covers a slow
+	// browse of the gallery; a tab that actually died still leaves once this
+	// elapses.
+	pongWait       = 10 * time.Minute
 	pingPeriod     = (pongWait * 9) / 10
 	MaxMessageSize = 512 * 1024
 	// MaxRecipients is the maximum number of recipients of a direct message.
