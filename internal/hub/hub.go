@@ -13,8 +13,11 @@ import (
 )
 
 const (
-	writeWait      = 10 * time.Second
-	pongWait       = 60 * time.Second
+	writeWait = 10 * time.Second
+	// 手机打开系统文件选择器时浏览器会冻住页面，答不了 ping。
+	// 60 秒就会把还在选文件的设备踢掉。10 分钟够慢慢翻相册；
+	// 页面真的关掉后，到点仍会从在线列表消失。
+	pongWait       = 10 * time.Minute
 	pingPeriod     = (pongWait * 9) / 10
 	MaxMessageSize = 512 * 1024
 	// MaxRecipients 单条定向消息最多的接收设备数。

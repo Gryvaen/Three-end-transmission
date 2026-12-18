@@ -120,6 +120,11 @@ let chatName = null;
 let reconnectTimer = null;
 /** 连续重连失败次数，用于指数退避（避免服务端短暂抖动时客户端高频重连放大掉线感） */
 let reconnectAttempts = 0;
+/** 页面被盖住、或打开系统文件选择器的时刻 */
+let hiddenAt = 0;
+let pickerOpenedAt = 0;
+/** 超过这个时间，冻住的手机页面可能仍显示 OPEN，但服务端已经断开 */
+const STALE_SOCKET_MS = 20000;
 /** 当前会话消息列表，用于一键复制 */
 let chatLog = [];
 /** 进行中的上传，离开聊天室时取消 */
@@ -851,11 +856,12 @@ function connect(name) {
   };
 }
 
-/** 手机切后台/锁屏时连接可能已经静默断开；回到前台时立即检查并重连，
- *  不用等最长 60s 的 pong 超时才被动发现（表现为"明明显示已连接但发不出去"）。 */
-function reconnectIfStale() {
+/** 锁屏或系统文件选择器盖住页面时，浏览器会冻住标签。
+ *  套接字可能已经断了，readyState 却仍是 OPEN。force 时换一条新连接。 */
+function reconnectIfStale(force = false) {
   if (!isInChat() || !chatName) return;
-  if (isOpen()) return;
+  if (ws && ws.readyState === WebSocket.CONNECTING && !force) return;
+  if (isOpen() && !force) return;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -864,17 +870,36 @@ function reconnectIfStale() {
   connect(chatName);
 }
 
+/** 需要时打开连接，并等到可用 */
+async function ensureConnected(timeoutMs = 15000, force = false) {
+  if (!isInChat() || !chatName) return false;
+  const connecting = ws && ws.readyState === WebSocket.CONNECTING;
+  // 已经死掉但仍显示 OPEN 的连接要换掉；正在重连的则等待它完成。
+  if ((force && isOpen()) || (!isOpen() && !connecting)) reconnectIfStale(true);
+  return waitForOpen(timeoutMs);
+}
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") reconnectIfStale();
+  if (document.visibilityState === "hidden") {
+    hiddenAt = Date.now();
+    return;
+  }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0;
+  reconnectIfStale(away > STALE_SOCKET_MS);
 });
-window.addEventListener("pageshow", reconnectIfStale);
+window.addEventListener("pageshow", () => reconnectIfStale(false));
 
 /** 发送聊天消息；to 为空表示群发。未连接时返回 false */
 function sendWS(payload, to) {
   if (!isOpen()) return false;
   const msg = { type: "message", payload };
   if (to?.length) msg.to = to;
-  ws.send(JSON.stringify(msg));
+  try {
+    ws.send(JSON.stringify(msg));
+  } catch {
+    return false;
+  }
   return true;
 }
 
@@ -1157,7 +1182,7 @@ function renderTransfers() {
  */
 async function uploadAndSend(file) {
   if (!isInChat()) return; // 已离开聊天室：批量上传的剩余文件直接跳过
-  if (!isOpen()) {
+  if (!(await ensureConnected())) {
     alert("未连接聊天室，无法发送文件。请确认顶部显示「已连接」后再试。");
     return;
   }
@@ -1462,11 +1487,18 @@ els.messageInput.addEventListener("keydown", (e) => {
   }
 });
 
-// 📎 按钮触发 file input
-els.attachBtn.addEventListener("click", () => els.fileInput.click());
+// 📎 按钮触发 file input。系统选择器会冻住这个页面。
+els.attachBtn.addEventListener("click", () => {
+  pickerOpenedAt = Date.now();
+  els.fileInput.click();
+});
 els.fileInput.addEventListener("change", async () => {
   const files = [...(els.fileInput.files || [])];
   els.fileInput.value = ""; // 允许重复选择同一文件
+  const away = pickerOpenedAt ? Date.now() - pickerOpenedAt : 0;
+  pickerOpenedAt = 0;
+  hiddenAt = 0;
+  if (away > STALE_SOCKET_MS) await ensureConnected(15000, true);
   for (const file of files) {
     await uploadAndSend(file);
   }
