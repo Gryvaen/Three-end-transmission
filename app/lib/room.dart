@@ -31,6 +31,9 @@ class Room extends ChangeNotifier {
   String? transferStatus;
   bool downloading = false;
   bool picking = false;
+  // A job started this session resumes on its own once the connection is
+  // back; a job restored at startup waits for the user to tap continue.
+  bool _resumeOnConnect = false;
   double downloadProgress = 0;
   bool _disposed = false, _foreground = true, _service = false;
   bool _awake = false;
@@ -446,6 +449,9 @@ class Room extends ChangeNotifier {
       cancelOnError: true,
     );
     changed();
+    if (_resumeOnConnect && pendingUpload != null && !uploading) {
+      unawaited(resumeUpload());
+    }
   }
 
   void _lost(int token) {
@@ -495,17 +501,27 @@ class Room extends ChangeNotifier {
     if (!connected || pendingUpload != null || picking) {
       return;
     }
+    // Android copies the chosen file before replying, which can take a while
+    // for large or cloud-backed files; show that something is happening.
+    final previousStatus = transferStatus;
+    var started = false;
     try {
       final targetServer = selected!.id;
       final targetRecipients = List<String>.from(recipients);
       picking = true;
+      transferStatus = '正在读取文件…';
       changed();
       final file = await bridge.pick();
       if (file == null) {
+        transferStatus = previousStatus;
         return;
       }
+      started = true;
       await _start(file, targetServer, targetRecipients);
     } catch (e) {
+      if (!started) {
+        transferStatus = previousStatus;
+      }
       fail('选择文件失败：$e');
     } finally {
       picking = false;
@@ -536,6 +552,7 @@ class Room extends ChangeNotifier {
     List<String> to,
   ) async {
     pendingUpload = {...file, 'serviceId': serviceId, 'to': to};
+    _resumeOnConnect = true;
     await _saveUpload();
     changed();
     await resumeUpload();
@@ -553,10 +570,21 @@ class Room extends ChangeNotifier {
     pendingUpload == null ? '' : jsonEncode(pendingUpload),
   );
   Future<void> resumeUpload() async {
-    if (uploading || !connected || pendingUpload == null) {
+    if (uploading || pendingUpload == null) {
+      return;
+    }
+    // The picker sends the app to the background, so the connection may be
+    // reconnecting when the file arrives; say so instead of doing nothing.
+    if (!connected) {
+      if (_resumeOnConnect) {
+        transferStatus = '等待连接，恢复后自动上传';
+        changed();
+      }
       return;
     }
     final job = pendingUpload!;
+    // Once started (or refused), a failure falls back to tapping continue.
+    _resumeOnConnect = false;
     if (job['serviceId'] != selected!.id) {
       fail('此上传属于另一台服务器，请连接原服务器或取消');
       return;
@@ -697,6 +725,7 @@ class Room extends ChangeNotifier {
       return;
     }
     _transferGeneration++;
+    _resumeOnConnect = false;
     pendingUpload = null;
     await _saveUpload();
     if (client != null &&

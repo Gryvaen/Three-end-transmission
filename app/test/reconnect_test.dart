@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ class FakeBridge extends AndroidBridge {
   final store = <String, String>{};
   final service = <bool>[];
   int scans = 0;
+  Completer<Map<String, dynamic>?>? picker;
   @override
   Future<String?> read(String key) async => store[key];
   @override
@@ -26,12 +28,18 @@ class FakeBridge extends AndroidBridge {
   Future<void> keepAlive(bool on, [String? label]) async => service.add(on);
   @override
   Future<void> transferring(bool on) async {}
+  @override
+  Future<Map<String, dynamic>?> pick() =>
+      (picker = Completer<Map<String, dynamic>?>()).future;
 }
 
 class FakeServer {
   late final HttpServer http;
   final sockets = <WebSocket>[];
   int infoRequests = 0;
+  final requests = <String>[];
+  // While set, HTTP requests wait so a reconnect stays in progress.
+  Completer<void>? hold;
   Uri get uri => Uri.parse('http://127.0.0.1:${http.port}');
   Future<void> start() async {
     http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -40,6 +48,8 @@ class FakeServer {
         sockets.add(await WebSocketTransformer.upgrade(request));
         return;
       }
+      requests.add('${request.method} ${request.uri.path}');
+      await hold?.future;
       infoRequests++;
       request.response.write(
         jsonEncode({
@@ -105,6 +115,43 @@ void main() {
     expect(bridge.scans, 0);
     expect(room.messages.single['id'], 'old');
     expect(room.status, '已连接');
+  });
+
+  test('选择文件期间显示读取状态，取消后恢复', () async {
+    final picking = room.pickFile();
+    expect(room.picking, isTrue);
+    expect(room.transferStatus, '正在读取文件…');
+    bridge.picker!.complete(null);
+    await picking;
+    expect(room.picking, isFalse);
+    expect(room.transferStatus, isNull);
+    expect(room.pendingUpload, isNull);
+  });
+
+  test('选完文件时正在重连，提示等待并在连上后自动上传', () async {
+    final dir = await Directory.systemTemp.createTemp('lanroom-pick');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/a.txt')..writeAsStringSync('hello');
+    final picking = room.pickFile();
+    // The picker backgrounds the app; the socket drops and the reconnect is
+    // still waiting on the server when the chosen file comes back.
+    server.hold = Completer<void>();
+    await server.sockets.single.close();
+    await until(() => !room.connected && room.busy);
+    bridge.picker!.complete({
+      'path': file.path,
+      'name': 'a.txt',
+      'size': 5,
+      'mime': 'text/plain',
+    });
+    await picking;
+    expect(room.pendingUpload?['name'], 'a.txt');
+    expect(room.transferStatus, '等待连接，恢复后自动上传');
+    expect(server.requests, isNot(contains('POST /api/uploads')));
+    server.hold!.complete();
+    server.hold = null;
+    await until(() => server.requests.contains('POST /api/uploads'));
+    expect(room.connected, isTrue);
   });
 
   test('直连失败时才回退到局域网搜索', () async {

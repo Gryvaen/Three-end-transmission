@@ -71,13 +71,13 @@ class MainActivity: FlutterActivity() {
                     "pick" -> {
                         if (pending != null) { result.error("BUSY", "文件选择器正在使用", null) } else {
                             pending = result
-                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 101)
+                            launchDocument(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 101)
                         }
                     }
                     "save" -> {
                         if (pending != null) { result.error("BUSY", "文件选择器正在使用", null) } else {
                             pending = result; pendingSource = call.argument<String>("path")!!
-                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            launchDocument(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 type = "application/octet-stream"; addCategory(Intent.CATEGORY_OPENABLE)
                                 putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
                             }, 102)
@@ -160,6 +160,17 @@ class MainActivity: FlutterActivity() {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
         return String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+    }
+    // A launch failure (e.g. no documents UI) must not leave the picker marked
+    // busy, or every later pick/save would be refused.
+    private fun launchDocument(intent: Intent, requestCode: Int) {
+        try {
+            startActivityForResult(intent, requestCode)
+        } catch (e: Exception) {
+            val result = pending
+            pending = null; pendingSource = null
+            result?.error("NATIVE", e.message ?: "无法打开系统文件选择器", null)
+        }
     }
     @Deprecated("Activity result compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

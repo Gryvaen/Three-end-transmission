@@ -852,9 +852,13 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
     child: Column(
       children: [
-        if (room.uploading || room.downloading)
+        if (room.uploading || room.downloading || room.picking)
           LinearProgressIndicator(
-            value: room.downloading ? room.downloadProgress : room.progress,
+            value: room.downloading
+                ? room.downloadProgress
+                : room.uploading
+                ? room.progress
+                : null,
           ),
         Row(
           children: [
