@@ -123,8 +123,10 @@ let reconnectAttempts = 0;
 /** 页面被盖住、或打开系统文件选择器的时刻 */
 let hiddenAt = 0;
 let pickerOpenedAt = 0;
+/** 页面被冻住或选择器打开后，回到前台时不要再信任旧套接字 */
+let resumeNeedsFreshSocket = false;
 /** 超过这个时间，冻住的手机页面可能仍显示 OPEN，但服务端已经断开 */
-const STALE_SOCKET_MS = 20000;
+const STALE_SOCKET_MS = 3000;
 /** 当前会话消息列表，用于一键复制 */
 let chatLog = [];
 /** 进行中的上传，离开聊天室时取消 */
@@ -879,16 +881,32 @@ async function ensureConnected(timeoutMs = 15000, force = false) {
   return waitForOpen(timeoutMs);
 }
 
+function notePageSuspended() {
+  resumeNeedsFreshSocket = true;
+  if (!hiddenAt) hiddenAt = Date.now();
+}
+
+/** 从后台或系统选择器回到页面：必要时换一条新连接 */
+function resumeSocket() {
+  if (!isInChat() || !chatName) return;
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  const force = resumeNeedsFreshSocket || away > STALE_SOCKET_MS;
+  resumeNeedsFreshSocket = false;
+  hiddenAt = 0;
+  reconnectIfStale(force);
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
-    hiddenAt = Date.now();
+    notePageSuspended();
     return;
   }
-  const away = hiddenAt ? Date.now() - hiddenAt : 0;
-  hiddenAt = 0;
-  reconnectIfStale(away > STALE_SOCKET_MS);
+  resumeSocket();
 });
-window.addEventListener("pageshow", () => reconnectIfStale(false));
+window.addEventListener("pageshow", () => resumeSocket());
+window.addEventListener("focus", () => {
+  if (pickerOpenedAt || resumeNeedsFreshSocket) resumeSocket();
+});
 
 /** 发送聊天消息；to 为空表示群发。未连接时返回 false */
 function sendWS(payload, to) {
@@ -1343,6 +1361,9 @@ function leaveChat() {
   }
   chatName = null;
   selfDevice = null;
+  hiddenAt = 0;
+  pickerOpenedAt = 0;
+  resumeNeedsFreshSocket = false;
   chatLog = [];
   setSendTarget(null);
   devicesSignature = "";
@@ -1487,21 +1508,33 @@ els.messageInput.addEventListener("keydown", (e) => {
   }
 });
 
+/** 选择器关闭后先恢复连接，再上传；取消选择时也要把可能冻住的套接字换掉 */
+async function finishPickingFiles() {
+  const opened = pickerOpenedAt > 0;
+  pickerOpenedAt = 0;
+  if (!opened) return;
+  const connecting = ws && ws.readyState === WebSocket.CONNECTING;
+  // 回到前台时 visibility/focus 可能已经开始重连，避免连着重连两次
+  if (resumeNeedsFreshSocket || (!isOpen() && !connecting)) resumeSocket();
+  await ensureConnected(15000, false);
+}
+
 // 📎 按钮触发 file input。系统选择器会冻住这个页面。
 els.attachBtn.addEventListener("click", () => {
   pickerOpenedAt = Date.now();
+  notePageSuspended();
   els.fileInput.click();
 });
 els.fileInput.addEventListener("change", async () => {
   const files = [...(els.fileInput.files || [])];
   els.fileInput.value = ""; // 允许重复选择同一文件
-  const away = pickerOpenedAt ? Date.now() - pickerOpenedAt : 0;
-  pickerOpenedAt = 0;
-  hiddenAt = 0;
-  if (away > STALE_SOCKET_MS) await ensureConnected(15000, true);
+  await finishPickingFiles();
   for (const file of files) {
     await uploadAndSend(file);
   }
+});
+els.fileInput.addEventListener("cancel", () => {
+  finishPickingFiles();
 });
 
 // --- 拖拽上传 ---

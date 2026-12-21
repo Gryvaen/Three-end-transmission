@@ -14,11 +14,12 @@ import (
 
 const (
 	writeWait = 10 * time.Second
-	// 手机打开系统文件选择器时浏览器会冻住页面，答不了 ping。
-	// 60 秒就会把还在选文件的设备踢掉。10 分钟够慢慢翻相册；
-	// 页面真的关掉后，到点仍会从在线列表消失。
-	pongWait       = 10 * time.Minute
-	pingPeriod     = (pongWait * 9) / 10
+	// 手机打开系统文件选择器时，浏览器进程可能被冻住，自动 pong 也会停。
+	// 沉默窗口放到 10 分钟，慢慢翻相册不会被踢；页面真关了，到点仍会离线。
+	pongWait = 10 * time.Minute
+	// ping 仍保持较短间隔：移动网络 NAT 会清掉长时间无报文的连接。
+	// 不能跟着 pongWait 一起拉到 9 分钟，否则人选着文件时映射先断。
+	pingPeriod     = 30 * time.Second
 	MaxMessageSize = 512 * 1024
 	// MaxRecipients 单条定向消息最多的接收设备数。
 	MaxRecipients = 16
