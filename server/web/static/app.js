@@ -125,8 +125,9 @@ let reconnectAttempts = 0;
 /** When the page was hidden, or when the system file picker was opened. */
 let hiddenAt = 0;
 let pickerOpenedAt = 0;
+let resumeNeedsFreshSocket = false;
 /** Past this, a frozen mobile tab may still report the socket as OPEN after the server has dropped it. */
-const STALE_SOCKET_MS = 20000;
+const STALE_SOCKET_MS = 3000;
 /** Messages in the current session, for copy-all */
 let chatLog = [];
 /** Uploads in progress; cancelled when leaving the chat */
@@ -777,7 +778,9 @@ function connect(name) {
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${protocol}://${location.host}/ws?${params}`);
 
+  const socket = ws;
   ws.onopen = () => {
+    if (socket !== ws) return;
     setConnected(true);
     reconnectAttempts = 0;
     if (reconnectTimer) {
@@ -787,6 +790,7 @@ function connect(name) {
   };
 
   ws.onclose = () => {
+    if (socket !== ws) return;
     ws = null;
     setConnected(false);
     if (!isInChat() || !chatName) return;
@@ -798,6 +802,7 @@ function connect(name) {
       if (!isInChat() || !chatName) return;
       // When the handshake is rejected with 401 the browser only reports 1006: check whether a PIN is needed (sessions are lost when the hub restarts)
       const info = await loadConnectionInfo().catch(() => null);
+      if (ws || !isInChat() || chatName !== name) return;
       if (info?.pinRequired && !info.authorized) {
         leaveChat();
         showPinRow(true);
@@ -809,10 +814,12 @@ function connect(name) {
   };
 
   ws.onerror = () => {
+    if (socket !== ws) return;
     setConnected(false);
   };
 
   ws.onmessage = (event) => {
+    if (socket !== ws) return;
     let data;
     try {
       data = JSON.parse(event.data);
@@ -877,25 +884,32 @@ function reconnectIfStale(force = false) {
   connect(chatName);
 }
 
-/** Open a socket if needed and wait until it is usable. */
-async function ensureConnected(timeoutMs = 15000, force = false) {
-  if (!isInChat() || !chatName) return false;
-  const connecting = ws && ws.readyState === WebSocket.CONNECTING;
-  // A stale OPEN socket must be replaced. One that is already reconnecting can be waited on.
-  if ((force && isOpen()) || (!isOpen() && !connecting)) reconnectIfStale(true);
-  return waitForOpen(timeoutMs);
+function notePageSuspended() {
+  resumeNeedsFreshSocket = true;
+  if (!hiddenAt) hiddenAt = Date.now();
+}
+
+/** Replace stale sockets after returning from the picker or background. */
+function resumeSocket() {
+  if (!isInChat() || !chatName) return;
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  const force = resumeNeedsFreshSocket || away > STALE_SOCKET_MS;
+  resumeNeedsFreshSocket = false;
+  hiddenAt = 0;
+  reconnectIfStale(force);
 }
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
-    hiddenAt = Date.now();
+    notePageSuspended();
     return;
   }
-  const away = hiddenAt ? Date.now() - hiddenAt : 0;
-  hiddenAt = 0;
-  reconnectIfStale(away > STALE_SOCKET_MS);
+  resumeSocket();
 });
-window.addEventListener("pageshow", () => reconnectIfStale(false));
+window.addEventListener("pageshow", () => resumeSocket());
+window.addEventListener("focus", () => {
+  if (pickerOpenedAt || resumeNeedsFreshSocket) resumeSocket();
+});
 
 /** Send a chat message; an empty `to` means broadcast. Returns false when not connected */
 function sendWS(payload, to) {
@@ -923,13 +937,34 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Wait for the WebSocket to reconnect (uploads take a while and may finish mid-reconnect) */
-async function waitForOpen(timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  while (!isOpen() && Date.now() < deadline && isInChat()) {
-    await sleep(500);
+// Keep the batch pending on timeout until retry or cancellation.
+async function waitForUploadSocket(card, signal) {
+  while (!isOpen()) {
+    signal.throwIfAborted();
+    card.waiting(false);
+    reconnectIfStale();
+    const deadline = Date.now() + 30000;
+    while (!isOpen() && Date.now() < deadline) {
+      signal.throwIfAborted();
+      await sleep(250);
+    }
+    signal.throwIfAborted();
+    if (isOpen()) break;
+    card.waiting(true);
+    await new Promise((resolve) => {
+      function finish() {
+        card.retryBtn.removeEventListener("click", finish);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      }
+      card.retryBtn.addEventListener("click", finish);
+      signal.addEventListener("abort", finish);
+    });
+    signal.throwIfAborted();
+    if (!isOpen()) reconnectIfStale(true);
   }
-  return isOpen();
+  signal.throwIfAborted();
+  card.retryBtn.classList.add("hidden");
 }
 
 class UploadError extends Error {
@@ -1090,6 +1125,7 @@ function createUploadCard(file, targetName) {
         <div class="upload-status mono">
           <span class="upload-text">准备中…</span>
           <span class="upload-eta"></span>
+          <button type="button" class="btn btn-primary upload-retry hidden">重试</button>
         </div>
       </div>
     </div>`;
@@ -1110,6 +1146,14 @@ function createUploadCard(file, targetName) {
     el,
     transfer,
     cancelBtn: el.querySelector(".upload-cancel"),
+    retryBtn: el.querySelector(".upload-retry"),
+    waiting(timedOut) {
+      const label = timedOut ? "连接超时，文件已保留" : "正在恢复连接…";
+      this.retryBtn.classList.toggle("hidden", !timedOut);
+      text.textContent = label;
+      eta.textContent = "";
+      updateTransfer(transfer, { state: "retry", label, detail: file.name });
+    },
     update(bytes, note) {
       const pct = file.size ? Math.min(100, (bytes / file.size) * 100) : 100;
       bar.style.width = `${pct.toFixed(1)}%`;
@@ -1191,11 +1235,6 @@ function renderTransfers() {
  */
 async function uploadAndSend(file) {
   if (!isInChat()) return; // left the chat: skip the remaining files of a batch upload
-  if (!(await ensureConnected())) {
-    alert("未连接聊天室，无法发送文件。请确认顶部显示「已连接」后再试。");
-    return;
-  }
-
   // The target is fixed when the upload starts; switching targets meanwhile does not affect this file
   const to = currentRecipients();
   const targetName = sendTarget?.name;
@@ -1204,9 +1243,34 @@ async function uploadAndSend(file) {
   card.cancelBtn.addEventListener("click", () => controller.abort(), { once: true });
   activeUploads.add(controller);
 
-  let result;
+  const { signal } = controller;
   try {
-    result = await uploadResumable(file, (bytes, note) => card.update(bytes, note), controller.signal);
+    await waitForUploadSocket(card, signal);
+    signal.throwIfAborted();
+    card.update(0);
+    const result = await uploadResumable(file, (bytes, note) => card.update(bytes, note), signal);
+    signal.throwIfAborted();
+    const payload = {
+      kind: result.mime?.startsWith("image/") ? "image" : "file",
+      fileId: result.fileId,
+      meta: {
+        name: result.name,
+        size: result.size,
+        mime: result.mime,
+      },
+    };
+    // Retry only the file reference after upload.
+    while (!sendWS(payload, to)) {
+      if (isOpen()) reconnectIfStale(true);
+      await waitForUploadSocket(card, signal);
+      signal.throwIfAborted();
+    }
+    updateTransfer(card.transfer, {
+      state: "done",
+      label: "已发送",
+      pct: 100,
+      detail: `${formatSize(file.size)}${targetName ? ` · 私聊 ${targetName}` : ""}`,
+    });
   } catch (err) {
     const canceled = err.name === "AbortError";
     updateTransfer(card.transfer, {
@@ -1220,27 +1284,6 @@ async function uploadAndSend(file) {
     activeUploads.delete(controller);
     card.remove();
   }
-
-  const payload = {
-    kind: result.mime?.startsWith("image/") ? "image" : "file",
-    fileId: result.fileId,
-    meta: {
-      name: result.name,
-      size: result.size,
-      mime: result.mime,
-    },
-  };
-  if (!sendWS(payload, to) && !((await waitForOpen(30000)) && sendWS(payload, to))) {
-    updateTransfer(card.transfer, { state: "failed", label: "未发送", pct: 100, detail: "已上传，但连接中断未能发送" });
-    alert(`「${file.name}」已上传，但聊天室连接中断，未能发送。请在恢复连接后重新发送该文件。`);
-    return;
-  }
-  updateTransfer(card.transfer, {
-    state: "done",
-    label: "已发送",
-    pct: 100,
-    detail: `${formatSize(file.size)}${targetName ? ` · 私聊 ${targetName}` : ""}`,
-  });
 }
 
 // --- Connection info / QR code ---
@@ -1352,6 +1395,9 @@ function leaveChat() {
   }
   chatName = null;
   selfDevice = null;
+  hiddenAt = 0;
+  pickerOpenedAt = 0;
+  resumeNeedsFreshSocket = false;
   chatLog = [];
   setSendTarget(null);
   devicesSignature = "";
@@ -1496,21 +1542,32 @@ els.messageInput.addEventListener("keydown", (e) => {
   }
 });
 
+/** Restore the connection even when the picker is cancelled. */
+function finishPickingFiles() {
+  const opened = pickerOpenedAt > 0;
+  pickerOpenedAt = 0;
+  if (!opened) return;
+  const connecting = ws && ws.readyState === WebSocket.CONNECTING;
+  // Focus or visibilitychange may already have started a reconnect.
+  if (resumeNeedsFreshSocket || (!isOpen() && !connecting)) resumeSocket();
+}
+
 // The 📎 button opens the file input. The system picker freezes this tab.
 els.attachBtn.addEventListener("click", () => {
   pickerOpenedAt = Date.now();
+  notePageSuspended();
   els.fileInput.click();
 });
 els.fileInput.addEventListener("change", async () => {
   const files = [...(els.fileInput.files || [])];
   els.fileInput.value = ""; // allow choosing the same file again
-  const away = pickerOpenedAt ? Date.now() - pickerOpenedAt : 0;
-  pickerOpenedAt = 0;
-  hiddenAt = 0;
-  if (away > STALE_SOCKET_MS) await ensureConnected(15000, true);
+  finishPickingFiles();
   for (const file of files) {
     await uploadAndSend(file);
   }
+});
+els.fileInput.addEventListener("cancel", () => {
+  finishPickingFiles();
 });
 
 // --- Drag-and-drop upload ---

@@ -19,8 +19,9 @@ const (
 	// while the user was still choosing a file. Ten minutes covers a slow
 	// browse of the gallery; a tab that actually died still leaves once this
 	// elapses.
-	pongWait       = 10 * time.Minute
-	pingPeriod     = (pongWait * 9) / 10
+	pongWait = 10 * time.Minute
+	// Keep mobile NAT mappings alive independently of the longer pong deadline.
+	pingPeriod     = 30 * time.Second
 	MaxMessageSize = 512 * 1024
 	// MaxRecipients is the maximum number of recipients of a direct message.
 	MaxRecipients = 16
