@@ -775,7 +775,9 @@ function connect(name) {
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${protocol}://${location.host}/ws?${params}`);
 
+  const socket = ws;
   ws.onopen = () => {
+    if (socket !== ws) return;
     setConnected(true);
     reconnectAttempts = 0;
     if (reconnectTimer) {
@@ -785,6 +787,7 @@ function connect(name) {
   };
 
   ws.onclose = () => {
+    if (socket !== ws) return;
     ws = null;
     setConnected(false);
     if (!isInChat() || !chatName) return;
@@ -796,6 +799,7 @@ function connect(name) {
       if (!isInChat() || !chatName) return;
       // 握手被 401 拒绝时浏览器只给出 1006：查一下是否需要口令（Hub 重启后会话失效）
       const info = await loadConnectionInfo().catch(() => null);
+      if (ws || !isInChat() || chatName !== name) return;
       if (info?.pinRequired && !info.authorized) {
         leaveChat();
         showPinRow(true);
@@ -807,10 +811,12 @@ function connect(name) {
   };
 
   ws.onerror = () => {
+    if (socket !== ws) return;
     setConnected(false);
   };
 
   ws.onmessage = (event) => {
+    if (socket !== ws) return;
     let data;
     try {
       data = JSON.parse(event.data);
@@ -872,15 +878,6 @@ function reconnectIfStale(force = false) {
   connect(chatName);
 }
 
-/** 需要时打开连接，并等到可用 */
-async function ensureConnected(timeoutMs = 15000, force = false) {
-  if (!isInChat() || !chatName) return false;
-  const connecting = ws && ws.readyState === WebSocket.CONNECTING;
-  // 已经死掉但仍显示 OPEN 的连接要换掉；正在重连的则等待它完成。
-  if ((force && isOpen()) || (!isOpen() && !connecting)) reconnectIfStale(true);
-  return waitForOpen(timeoutMs);
-}
-
 function notePageSuspended() {
   resumeNeedsFreshSocket = true;
   if (!hiddenAt) hiddenAt = Date.now();
@@ -934,13 +931,34 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 等待 WebSocket 重连（上传耗时较长，结束时可能恰好在重连） */
-async function waitForOpen(timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  while (!isOpen() && Date.now() < deadline && isInChat()) {
-    await sleep(500);
+// 超时后保留当前文件和批次，等待用户重试或取消。
+async function waitForUploadSocket(card, signal) {
+  while (!isOpen()) {
+    signal.throwIfAborted();
+    card.waiting(false);
+    reconnectIfStale();
+    const deadline = Date.now() + 30000;
+    while (!isOpen() && Date.now() < deadline) {
+      signal.throwIfAborted();
+      await sleep(250);
+    }
+    signal.throwIfAborted();
+    if (isOpen()) break;
+    card.waiting(true);
+    await new Promise((resolve) => {
+      function finish() {
+        card.retryBtn.removeEventListener("click", finish);
+        signal.removeEventListener("abort", finish);
+        resolve();
+      }
+      card.retryBtn.addEventListener("click", finish);
+      signal.addEventListener("abort", finish);
+    });
+    signal.throwIfAborted();
+    if (!isOpen()) reconnectIfStale(true);
   }
-  return isOpen();
+  signal.throwIfAborted();
+  card.retryBtn.classList.add("hidden");
 }
 
 class UploadError extends Error {
@@ -1100,6 +1118,7 @@ function createUploadCard(file, targetName) {
         <div class="upload-status mono">
           <span class="upload-text">准备中…</span>
           <span class="upload-eta"></span>
+          <button type="button" class="btn btn-primary upload-retry hidden">重试</button>
         </div>
       </div>
     </div>`;
@@ -1120,6 +1139,14 @@ function createUploadCard(file, targetName) {
     el,
     transfer,
     cancelBtn: el.querySelector(".upload-cancel"),
+    retryBtn: el.querySelector(".upload-retry"),
+    waiting(timedOut) {
+      const label = timedOut ? "连接超时，文件已保留" : "正在恢复连接…";
+      this.retryBtn.classList.toggle("hidden", !timedOut);
+      text.textContent = label;
+      eta.textContent = "";
+      updateTransfer(transfer, { state: "retry", label, detail: file.name });
+    },
     update(bytes, note) {
       const pct = file.size ? Math.min(100, (bytes / file.size) * 100) : 100;
       bar.style.width = `${pct.toFixed(1)}%`;
@@ -1200,11 +1227,6 @@ function renderTransfers() {
  */
 async function uploadAndSend(file) {
   if (!isInChat()) return; // 已离开聊天室：批量上传的剩余文件直接跳过
-  if (!(await ensureConnected())) {
-    alert("未连接聊天室，无法发送文件。请确认顶部显示「已连接」后再试。");
-    return;
-  }
-
   // 目标在上传开始时确定，上传过程中切换目标不影响本文件
   const to = currentRecipients();
   const targetName = sendTarget?.name;
@@ -1213,9 +1235,34 @@ async function uploadAndSend(file) {
   card.cancelBtn.addEventListener("click", () => controller.abort(), { once: true });
   activeUploads.add(controller);
 
-  let result;
+  const { signal } = controller;
   try {
-    result = await uploadResumable(file, (bytes, note) => card.update(bytes, note), controller.signal);
+    await waitForUploadSocket(card, signal);
+    signal.throwIfAborted();
+    card.update(0);
+    const result = await uploadResumable(file, (bytes, note) => card.update(bytes, note), signal);
+    signal.throwIfAborted();
+    const payload = {
+      kind: result.mime?.startsWith("image/") ? "image" : "file",
+      fileId: result.fileId,
+      meta: {
+        name: result.name,
+        size: result.size,
+        mime: result.mime,
+      },
+    };
+    // 上传已完成时只重试发送文件引用，避免重复上传。
+    while (!sendWS(payload, to)) {
+      if (isOpen()) reconnectIfStale(true);
+      await waitForUploadSocket(card, signal);
+      signal.throwIfAborted();
+    }
+    updateTransfer(card.transfer, {
+      state: "done",
+      label: "已发送",
+      pct: 100,
+      detail: `${formatSize(file.size)}${targetName ? ` · 私聊 ${targetName}` : ""}`,
+    });
   } catch (err) {
     const canceled = err.name === "AbortError";
     updateTransfer(card.transfer, {
@@ -1229,27 +1276,6 @@ async function uploadAndSend(file) {
     activeUploads.delete(controller);
     card.remove();
   }
-
-  const payload = {
-    kind: result.mime?.startsWith("image/") ? "image" : "file",
-    fileId: result.fileId,
-    meta: {
-      name: result.name,
-      size: result.size,
-      mime: result.mime,
-    },
-  };
-  if (!sendWS(payload, to) && !((await waitForOpen(30000)) && sendWS(payload, to))) {
-    updateTransfer(card.transfer, { state: "failed", label: "未发送", pct: 100, detail: "已上传，但连接中断未能发送" });
-    alert(`「${file.name}」已上传，但聊天室连接中断，未能发送。请在恢复连接后重新发送该文件。`);
-    return;
-  }
-  updateTransfer(card.transfer, {
-    state: "done",
-    label: "已发送",
-    pct: 100,
-    detail: `${formatSize(file.size)}${targetName ? ` · 私聊 ${targetName}` : ""}`,
-  });
 }
 
 // --- 连接信息 / 二维码 ---
@@ -1509,14 +1535,13 @@ els.messageInput.addEventListener("keydown", (e) => {
 });
 
 /** 选择器关闭后先恢复连接，再上传；取消选择时也要把可能冻住的套接字换掉 */
-async function finishPickingFiles() {
+function finishPickingFiles() {
   const opened = pickerOpenedAt > 0;
   pickerOpenedAt = 0;
   if (!opened) return;
   const connecting = ws && ws.readyState === WebSocket.CONNECTING;
   // 回到前台时 visibility/focus 可能已经开始重连，避免连着重连两次
   if (resumeNeedsFreshSocket || (!isOpen() && !connecting)) resumeSocket();
-  await ensureConnected(15000, false);
 }
 
 // 📎 按钮触发 file input。系统选择器会冻住这个页面。
@@ -1528,7 +1553,7 @@ els.attachBtn.addEventListener("click", () => {
 els.fileInput.addEventListener("change", async () => {
   const files = [...(els.fileInput.files || [])];
   els.fileInput.value = ""; // 允许重复选择同一文件
-  await finishPickingFiles();
+  finishPickingFiles();
   for (const file of files) {
     await uploadAndSend(file);
   }
